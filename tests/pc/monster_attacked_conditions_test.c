@@ -1,4 +1,4 @@
-/* Unit test for API 19 attacked conditions:
+/* Unit test for API 34 attacked conditions:
  * - first_attacked, second_attacked, third_attacked
  * - Verifies condition is false when the monster attacks another (attacker)
  * - Verifies condition is true only when the monster is attacked (defender)
@@ -11,34 +11,39 @@
 
 #include "game/display_object.h"
 #include "game/duel_card.h"
-#include "game/duel_effect_request.h"
-#include "game/duel_side_state.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/ai.h"
+#include "game/display_object_system.h"
+#include "game/display_object_work_slots.h"
+#include "game/duel_grid.h"
+#include "game/duel_scene.h"
+#include "game/file_staging_buffer.h"
 #include "pc/cards/monster_effects.h"
 #include "pc/cards/monster_effects_duel.h"
 #include "types.h"
 
 /* Mock game globals required by monster_effects_duel.c */
 u16 gDuel_wSceneStateFlags = 0;
-DuelSideState D_800E9FF0[DUEL_SIDE_COUNT];
-DuelSideState *D_8009B1C8 = &D_800E9FF0[0];
-u8 D_800907D8[40] = {0};
-u8 *D_8009B22C = 0;
-u8 D_8009B1D5 = 0;
-u8 D_8009B174 = 0;
-u8 D_8009B1B8 = 0;
-u16 D_8009B162 = 0;
-s8 D_8009B1B0[2] = {0, 0};
-s8 D_8009B208 = -1;
-s8 D_8009B209 = -1;
-s16 D_8009B22A = 0;
-u16 D_8009B178[2] = {0, 0};
-u16 D_8009B1A4[2] = {0, 0};
-s8 D_8009B1B9 = 0;
-u8 *D_8009B17C = 0;
+DuelSideState gDuel_aSideStates[DUEL_SIDE_COUNT];
+DuelSideState *gDuel_pActiveSideState = &gDuel_aSideStates[0];
+DuelFieldGrid gDuel_abFieldGridCardRecordIndices;
+u8 *gDuel_pActiveFieldGrid = 0;
+u8 gDuel_bActiveSide = 0;
+u8 gDuel_bSceneSubStep = 0;
+u8 gDuel_bSelectedTrapSlot = 0;
+u16 gDuel_wDisplayTransitionFlags = 0;
+s8 gDuel_abBattleOutcome[2] = {0, 0};
+s8 gDuel_bBattleRemovalSlot0 = -1;
+s8 gDuel_bBattleRemovalSlot1 = -1;
+s16 gDuel_wSelectedTrapCardId = 0;
+u16 gDuel_awSavedRecordFlags[2] = {0, 0};
+u16 gDuel_awBattleDamage[2] = {0, 0};
+s8 gDuel_bPresentationCursor = 0;
+DuelEffectRequest *gDuelEffect_pTrackedRequest = 0;
 u8 D_800E9F64[256];
-void *D_800E9EF0[4] = {0};
-u8 D_800EAE88[16] = {0};
-DuelCardRecord D_801A7AD8[30];
+DisplayObjectWorkSlots gDisplayObject_apWorkSlots;
+AiSelection gAi_Selection;
+DuelCardRecord gDuel_aCardRecords[30];
 s32 gDuel_adwCardStats[1024];
 u8 gDuel_bEffectState = 0;
 u16 gDuel_wCardEffectFlags = 0;
@@ -61,7 +66,7 @@ void DuelEffect_StartRetailCardEffect(int card, int param)
     (void)card;
     (void)param;
 }
-void DuelCard_RemoveFromField(const DuelCardRecord *card) { (void)card; }
+void DuelCard_RemoveFromField(DuelCardRecord *card) { (void)card; }
 int Cards_Valid(int card) { return card > 0 && card <= 722; }
 int Cards_CardEffects(int card, const MonsterEffect **effects)
 {
@@ -134,7 +139,7 @@ int Cards_Level(int card)
 }
 s32 Duel_CalcCardStats(DuelCardRecord *card)
 {
-    int slot = card - &D_801A7AD8[0];
+    int slot = card - &gDuel_aCardRecords[0];
     if (slot >= 0 && slot < 30) {
         int atk = gDuel_adwCardStats[slot] & 0xFFFF;
         int def = ((unsigned int)gDuel_adwCardStats[slot] >> 16) & 0xFFFF;
@@ -145,10 +150,10 @@ s32 Duel_CalcCardStats(DuelCardRecord *card)
     }
     return 0;
 }
-int func_8001EFD4(DuelCardRecord *attacker, DuelCardRecord *defender)
+int Duel_CompareBattleStrength(DisplayObject *attacker, DisplayObject *defender)
 {
-    int atk = Duel_CalcCardStats(attacker) & 0xFFFF;
-    int def = (Duel_CalcCardStats(defender) >> 16) & 0xFFFF;
+    int atk = Duel_CalcCardStats(&gDuel_aCardRecords[attacker->kind_index.card_record_index]) & 0xFFFF;
+    int def = (Duel_CalcCardStats(&gDuel_aCardRecords[defender->kind_index.card_record_index]) >> 16) & 0xFFFF;
     return atk - def;
 }
 s32 Duel_CalcBattleAttack(DuelCardRecord *card, DuelCardRecord *opponent)
@@ -161,7 +166,8 @@ DuelEffectRequest *DuelEffect_CreateRequest(s32 id)
     (void)id;
     return 0;
 }
-int Tables_StatCapEither(int val, int diff) { return val + diff; }
+int Tables_StatCapEither(void) { return 9999; }
+int Tables_StatCap(int defense) { (void)defense; return 9999; }
 
 static MonsterEffect s_test_effects[8];
 static MonsterEffectEx s_test_effects_ex[8];
@@ -190,31 +196,31 @@ int Cards_MonsterEffectsEx(int card, const MonsterEffectEx **effects_ex)
 static void reset_test_duel(void)
 {
     memset(&gMonsterEffects, 0, sizeof(gMonsterEffects));
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    memset(gDuel_aCardRecords, 0, sizeof(gDuel_aCardRecords));
     gDuel_wSceneStateFlags = PHASE_FIELD;
-    D_8009B1D5 = 0;
-    D_8009B1B0[0] = 0;
-    D_8009B1B0[1] = 0;
-    D_8009B208 = -1;
-    D_8009B209 = -1;
-    D_8009B1A4[0] = 0;
-    D_8009B1A4[1] = 0;
+    gDuel_bActiveSide = 0;
+    gDuel_abBattleOutcome[0] = 0;
+    gDuel_abBattleOutcome[1] = 0;
+    gDuel_bBattleRemovalSlot0 = -1;
+    gDuel_bBattleRemovalSlot1 = -1;
+    gDuel_awBattleDamage[0] = 0;
+    gDuel_awBattleDamage[1] = 0;
     s_mock_last_damaged_side = -1;
     s_mock_last_damage_amount = 0;
-    D_800E9FF0[0].life_points.signed_value = 8000;
-    D_800E9FF0[1].life_points.signed_value = 8000;
+    gDuel_aSideStates[0].life_points.signed_value = 8000;
+    gDuel_aSideStates[1].life_points.signed_value = 8000;
     gMonsterEffects.ready = 1;
     gMonsterEffects.trap_battle_record[0] = -1;
     gMonsterEffects.trap_battle_record[1] = -1;
 
     /* Setup player monster in zone 5 and opponent monster in zone 20 */
-    D_801A7AD8[5].card_id = 18; /* Kuriboh */
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 18; /* Kuriboh */
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[5] = 18;
     gMonsterEffects.face_up[5] = 1;
 
-    D_801A7AD8[20].card_id = 1; /* Blue-Eyes */
-    D_801A7AD8[20].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[20].card_id = 1; /* Blue-Eyes */
+    gDuel_aCardRecords[20].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[20] = 1;
     gMonsterEffects.face_up[20] = 1;
 }
@@ -350,10 +356,10 @@ static void test_first_second_third_attacked_sequence(void)
     DisplayObject att_obj, def_obj;
     memset(&att_obj, 0, sizeof(att_obj));
     memset(&def_obj, 0, sizeof(def_obj));
-    att_obj.field_6A = 20; /* Attacker in zone 20 */
-    def_obj.field_6A = 5;  /* Defender in zone 5 */
-    D_800E9EF0[0] = &att_obj;
-    D_800E9EF0[1] = &def_obj;
+    att_obj.kind_index.card_record_index = 20; /* Attacker in zone 20 */
+    def_obj.kind_index.card_record_index = 5;  /* Defender in zone 5 */
+    gDisplayObject_apWorkSlots.slots[0] = &att_obj;
+    gDisplayObject_apWorkSlots.slots[1] = &def_obj;
 
     /* Configure first_attacked with reset: "duel" and reset: "copy" */
     MonsterEffectEx ex_duel = ex_first;
@@ -397,8 +403,8 @@ static void test_first_second_third_attacked_sequence(void)
 
     /* Now a new monster (card 19) is played into zone 5 and look() runs in PHASE_FIELD:
      * both attacked_summon[5] and attacked_duel[5] must be cleared to 0! */
-    D_801A7AD8[5].card_id = 19;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 19;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gDuel_wSceneStateFlags = PHASE_FIELD;
     MonsterEffects_Update();
     assert(gMonsterEffects.card[5] == 19);
@@ -450,8 +456,8 @@ static void test_first_second_third_attacked_sequence(void)
 
     /* If a 3rd different monster (card 20) is played into zone 5:
      * Card 20 has not been attacked in this duel, so both counts are 0! */
-    D_801A7AD8[5].card_id = 20;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 20;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gDuel_wSceneStateFlags = PHASE_FIELD;
     MonsterEffects_Update();
     assert(gMonsterEffects.card[5] == 20);
@@ -460,8 +466,8 @@ static void test_first_second_third_attacked_sequence(void)
 
     /* If Card 18 is summoned back into zone 5 from the player's deck:
      * Card 18 was attacked 2 times earlier in the duel, so attacked_duel[5] is 2! */
-    D_801A7AD8[5].card_id = 18;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 18;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gDuel_wSceneStateFlags = PHASE_FIELD;
     MonsterEffects_Update();
     assert(gMonsterEffects.card[5] == 18);
@@ -470,8 +476,8 @@ static void test_first_second_third_attacked_sequence(void)
 
     /* Opponent's side (zone 20) summoning Card 18 is tracked independently:
      * Opponent's Card 18 has not been attacked in this duel, so its duel count is 0! */
-    D_801A7AD8[20].card_id = 18;
-    D_801A7AD8[20].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[20].card_id = 18;
+    gDuel_aCardRecords[20].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gDuel_wSceneStateFlags = PHASE_FIELD;
     MonsterEffects_Update();
     assert(gMonsterEffects.card[20] == 18);
@@ -484,8 +490,8 @@ static void test_first_second_third_attacked_sequence(void)
     gDuel_wSceneStateFlags = 12;
     assert(MonsterEffects_HasBattleImmunity(5) == 0);
 
-    D_800E9EF0[0] = NULL;
-    D_800E9EF0[1] = NULL;
+    gDisplayObject_apWorkSlots.slots[0] = NULL;
+    gDisplayObject_apWorkSlots.slots[1] = NULL;
 
     puts("test_first_second_third_attacked_sequence: PASSED (1st, 2-attack, and "
          "3-attack survival match accurately)");
@@ -506,8 +512,8 @@ static void test_fewer_and_more_monsters_condition(void)
     reset_test_duel();
 
     /* Case 1: Player controls 1 monster (slot 5), Opponent controls 2 monsters (slots 20, 21) */
-    D_801A7AD8[21].card_id = 2;
-    D_801A7AD8[21].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[21].card_id = 2;
+    gDuel_aCardRecords[21].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[21] = 2;
     gMonsterEffects.face_up[21] = 1;
 
@@ -520,8 +526,8 @@ static void test_fewer_and_more_monsters_condition(void)
     assert(MonsterEffects_ConditionsMet(20, &eff_more) == 1);
 
     /* Case 2: Equal monsters: Player controls 2 (slots 5, 6), Opponent controls 2 (slots 20, 21) */
-    D_801A7AD8[6].card_id = 3;
-    D_801A7AD8[6].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[6].card_id = 3;
+    gDuel_aCardRecords[6].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[6] = 3;
     gMonsterEffects.face_up[6] = 1;
 
@@ -531,14 +537,14 @@ static void test_fewer_and_more_monsters_condition(void)
     assert(MonsterEffects_ConditionsMet(20, &eff_more) == 0);
 
     /* Case 3: Player controls 3 monsters (slots 5, 6, 7), Opponent controls 1 (slot 20) */
-    D_801A7AD8[7].card_id = 4;
-    D_801A7AD8[7].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[7].card_id = 4;
+    gDuel_aCardRecords[7].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[7] = 4;
     gMonsterEffects.face_up[7] = 1;
 
     /* Remove opponent's second monster */
-    D_801A7AD8[21].card_id = 0;
-    D_801A7AD8[21].flags = 0;
+    gDuel_aCardRecords[21].card_id = 0;
+    gDuel_aCardRecords[21].status.f.flags = 0;
     gMonsterEffects.card[21] = 0;
     gMonsterEffects.face_up[21] = 0;
 
@@ -553,8 +559,8 @@ static void test_fewer_and_more_monsters_condition(void)
     /* Case 4: Opponent controls 0 monsters, Player controls 1 monster (slot 5) */
     reset_test_duel();
     /* In reset_test_duel(), slot 5 and slot 20 were set up. Clear slot 20 so opponent has 0 monsters. */
-    D_801A7AD8[20].card_id = 0;
-    D_801A7AD8[20].flags = 0;
+    gDuel_aCardRecords[20].card_id = 0;
+    gDuel_aCardRecords[20].status.f.flags = 0;
     gMonsterEffects.card[20] = 0;
     gMonsterEffects.face_up[20] = 0;
 
@@ -563,13 +569,13 @@ static void test_fewer_and_more_monsters_condition(void)
     assert(MonsterEffects_ConditionsMet(5, &eff_fewer) == 0);
 
     /* Case 5: Player controls 0 monsters, Opponent controls 1 monster (slot 20) */
-    D_801A7AD8[5].card_id = 0;
-    D_801A7AD8[5].flags = 0;
+    gDuel_aCardRecords[5].card_id = 0;
+    gDuel_aCardRecords[5].status.f.flags = 0;
     gMonsterEffects.card[5] = 0;
     gMonsterEffects.face_up[5] = 0;
 
-    D_801A7AD8[20].card_id = 1;
-    D_801A7AD8[20].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[20].card_id = 1;
+    gDuel_aCardRecords[20].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[20] = 1;
     gMonsterEffects.face_up[20] = 1;
 
@@ -582,8 +588,8 @@ static void test_fewer_and_more_monsters_condition(void)
     assert(MonsterEffects_ConditionsMet(20, &eff_fewer) == 0);
 
     /* Case 6: Tie at 0 monsters (both player and opponent control 0 monsters) */
-    D_801A7AD8[20].card_id = 0;
-    D_801A7AD8[20].flags = 0;
+    gDuel_aCardRecords[20].card_id = 0;
+    gDuel_aCardRecords[20].status.f.flags = 0;
     gMonsterEffects.card[20] = 0;
     gMonsterEffects.face_up[20] = 0;
 
@@ -596,13 +602,13 @@ static void test_fewer_and_more_monsters_condition(void)
     assert(MonsterEffects_ConditionsMet(20, &eff_more) == 0);
 
     /* Case 7: Tie at 1 monster (both player and opponent control 1 monster) */
-    D_801A7AD8[5].card_id = 18;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 18;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[5] = 18;
     gMonsterEffects.face_up[5] = 1;
 
-    D_801A7AD8[20].card_id = 1;
-    D_801A7AD8[20].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[20].card_id = 1;
+    gDuel_aCardRecords[20].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[20] = 1;
     gMonsterEffects.face_up[20] = 1;
 
@@ -616,8 +622,8 @@ static void test_fewer_and_more_monsters_condition(void)
 
     /* Case 8: Stale S.card in empty slot 6 must NOT count as a monster */
     gMonsterEffects.card[6] = 50; /* stale card ID */
-    D_801A7AD8[6].flags = 0;      /* empty slot */
-    D_801A7AD8[6].card_id = 0;
+    gDuel_aCardRecords[6].status.f.flags = 0;      /* empty slot */
+    gDuel_aCardRecords[6].card_id = 0;
     /* Still own=1, opp=1 */
     assert(MonsterEffects_ConditionsMet(5, &eff_fewer) == 0);
     assert(MonsterEffects_ConditionsMet(5, &eff_more) == 0);
@@ -640,17 +646,17 @@ static void test_control_stat_condition(void)
      * Slot 5: card 10, ATK 1500, DEF 1200
      * Slot 6: card 20, ATK 2500, DEF 2100
      */
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    memset(gDuel_aCardRecords, 0, sizeof(gDuel_aCardRecords));
     memset(&gMonsterEffects, 0, sizeof(gMonsterEffects));
 
-    D_801A7AD8[5].card_id = 10;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 10;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[5] = 10;
     gMonsterEffects.face_up[5] = 1;
     gDuel_adwCardStats[5] = (1200 << 16) | 1500;
 
-    D_801A7AD8[6].card_id = 20;
-    D_801A7AD8[6].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[6].card_id = 20;
+    gDuel_aCardRecords[6].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[6] = 20;
     gMonsterEffects.face_up[6] = 1;
     gDuel_adwCardStats[6] = (2100 << 16) | 2500;
@@ -694,7 +700,7 @@ static void test_control_stat_condition(void)
     cond->op = MONSTER_OP_GT;
     cond->value = 2000;
     cond->scope = 0;
-    D_801A7AD8[6].flags |= DUEL_CARD_FLAG_FACE_DOWN;
+    gDuel_aCardRecords[6].status.f.flags |= DUEL_CARD_FLAG_FACE_DOWN;
     /* Now only slot 5 is face-up (1500 ATK), so ATK > 2000 is false */
     assert(MonsterEffects_ConditionsMet(5, &eff) == 0);
 
@@ -710,19 +716,19 @@ static void test_control_level_condition(void)
     eff.cond_count = 1;
     cond = &eff.conditions[0];
 
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    memset(gDuel_aCardRecords, 0, sizeof(gDuel_aCardRecords));
     memset(&gMonsterEffects, 0, sizeof(gMonsterEffects));
 
     /* Slot 5: card 10, Level 4 */
-    D_801A7AD8[5].card_id = 10;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 10;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[5] = 10;
     gMonsterEffects.face_up[5] = 1;
     s_mock_level[10] = 4;
 
     /* Slot 6: card 20, Level 7 */
-    D_801A7AD8[6].card_id = 20;
-    D_801A7AD8[6].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[6].card_id = 20;
+    gDuel_aCardRecords[6].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[6] = 20;
     gMonsterEffects.face_up[6] = 1;
     s_mock_level[20] = 7;
@@ -764,19 +770,19 @@ static void test_control_type_condition(void)
     eff.cond_count = 1;
     cond = &eff.conditions[0];
 
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    memset(gDuel_aCardRecords, 0, sizeof(gDuel_aCardRecords));
     memset(&gMonsterEffects, 0, sizeof(gMonsterEffects));
 
     /* Slot 5: card 10, Type 1 */
-    D_801A7AD8[5].card_id = 10;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 10;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[5] = 10;
     gMonsterEffects.face_up[5] = 1;
     s_mock_type[10] = 1;
 
     /* Slot 6: card 20, Type 0 */
-    D_801A7AD8[6].card_id = 20;
-    D_801A7AD8[6].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[6].card_id = 20;
+    gDuel_aCardRecords[6].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[6] = 20;
     gMonsterEffects.face_up[6] = 1;
     s_mock_type[20] = 0;
@@ -794,7 +800,7 @@ static void test_control_type_condition(void)
     assert(MonsterEffects_ConditionsMet(5, &eff) == 0);
 
     /* If slot 5 is cleared, only slot 6 (Type 0) is controlled -> only Dragon is true */
-    D_801A7AD8[5].flags = 0;
+    gDuel_aCardRecords[5].status.f.flags = 0;
     assert(MonsterEffects_ConditionsMet(6, &eff) == 1);
 
     /* Test 3: not control Zombie (type=2, presence=0, mode=at_least_one) -> true */
@@ -811,8 +817,8 @@ static void test_control_type_condition(void)
 
     /* Test 5: whose = MONSTER_EACH_OPPONENT vs MONSTER_EACH_ALL */
     /* Put card 30, Type 3 on opponent's slot 20 */
-    D_801A7AD8[20].card_id = 30;
-    D_801A7AD8[20].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[20].card_id = 30;
+    gDuel_aCardRecords[20].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[20] = 30;
     gMonsterEffects.face_up[20] = 1;
     s_mock_type[30] = 3;
@@ -866,19 +872,19 @@ static void test_control_attribute_condition(void)
     eff.cond_count = 1;
     cond = &eff.conditions[0];
 
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    memset(gDuel_aCardRecords, 0, sizeof(gDuel_aCardRecords));
     memset(&gMonsterEffects, 0, sizeof(gMonsterEffects));
 
     /* Slot 5: card 10, Attribute 2 (LIGHT) */
-    D_801A7AD8[5].card_id = 10;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 10;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[5] = 10;
     gMonsterEffects.face_up[5] = 1;
     s_mock_attr[10] = 2;
 
     /* Slot 6: card 20, Attribute 1 (DARK) */
-    D_801A7AD8[6].card_id = 20;
-    D_801A7AD8[6].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[6].card_id = 20;
+    gDuel_aCardRecords[6].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[6] = 20;
     gMonsterEffects.face_up[6] = 1;
     s_mock_attr[20] = 1;
@@ -907,8 +913,8 @@ static void test_control_attribute_condition(void)
 
     /* Test 5: whose = MONSTER_EACH_OPPONENT vs MONSTER_EACH_ALL */
     /* Put card 30, Attribute 4 (FIRE) on opponent's slot 20 */
-    D_801A7AD8[20].card_id = 30;
-    D_801A7AD8[20].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[20].card_id = 30;
+    gDuel_aCardRecords[20].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[20] = 30;
     gMonsterEffects.face_up[20] = 1;
     s_mock_attr[30] = 4;
@@ -958,8 +964,8 @@ static void test_lp_comparison_conditions(void)
     /* Slot 5 = player 0, Slot 20 = player 1 */
 
     /* Case 1: Player LP 4000, Opponent LP 8000 */
-    D_800E9FF0[0].life_points.signed_value = 4000;
-    D_800E9FF0[1].life_points.signed_value = 8000;
+    gDuel_aSideStates[0].life_points.signed_value = 4000;
+    gDuel_aSideStates[1].life_points.signed_value = 8000;
 
     /* Player card (slot 5): lower_lp is TRUE (4000 < 8000), higher_lp is FALSE */
     assert(MonsterEffects_ConditionsMet(5, &eff_lower) == 1);
@@ -970,8 +976,8 @@ static void test_lp_comparison_conditions(void)
     assert(MonsterEffects_ConditionsMet(20, &eff_higher) == 1);
 
     /* Case 2: Player LP 8000, Opponent LP 2000 */
-    D_800E9FF0[0].life_points.signed_value = 8000;
-    D_800E9FF0[1].life_points.signed_value = 2000;
+    gDuel_aSideStates[0].life_points.signed_value = 8000;
+    gDuel_aSideStates[1].life_points.signed_value = 2000;
 
     assert(MonsterEffects_ConditionsMet(5, &eff_lower) == 0);
     assert(MonsterEffects_ConditionsMet(5, &eff_higher) == 1);
@@ -979,8 +985,8 @@ static void test_lp_comparison_conditions(void)
     assert(MonsterEffects_ConditionsMet(20, &eff_higher) == 0);
 
     /* Case 3: Ties (Player LP 8000, Opponent LP 8000) -> both FALSE */
-    D_800E9FF0[0].life_points.signed_value = 8000;
-    D_800E9FF0[1].life_points.signed_value = 8000;
+    gDuel_aSideStates[0].life_points.signed_value = 8000;
+    gDuel_aSideStates[1].life_points.signed_value = 8000;
 
     assert(MonsterEffects_ConditionsMet(5, &eff_lower) == 0);
     assert(MonsterEffects_ConditionsMet(5, &eff_higher) == 0);
@@ -1000,12 +1006,12 @@ static void test_field_spell_condition(void)
     cond = &eff.conditions[0];
     cond->type = MONSTER_COND_FIELD_SPELL;
 
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    memset(gDuel_aCardRecords, 0, sizeof(gDuel_aCardRecords));
     memset(&gMonsterEffects, 0, sizeof(gMonsterEffects));
 
     /* Slot 5 monster */
-    D_801A7AD8[5].card_id = 10;
-    D_801A7AD8[5].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].card_id = 10;
+    gDuel_aCardRecords[5].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[5] = 10;
     gMonsterEffects.face_up[5] = 1;
 
@@ -1087,13 +1093,13 @@ static void test_named_card_condition(void)
     assert(MonsterEffects_ConditionsMet(5, &eff) == 0);
     gMonsterEffects.face_up[5] = 1;
 
-    /* Stale S.card test: slot 6 has stale S.card = 18, but D_801A7AD8 has flags = 0 and card_id = 0 */
-    D_801A7AD8[5].flags = 0;
-    D_801A7AD8[5].card_id = 0;
+    /* Stale S.card test: slot 6 has stale S.card = 18, but gDuel_aCardRecords has flags = 0 and card_id = 0 */
+    gDuel_aCardRecords[5].status.f.flags = 0;
+    gDuel_aCardRecords[5].card_id = 0;
     gMonsterEffects.card[5] = 0;
     gMonsterEffects.card[6] = 18; /* stale */
-    D_801A7AD8[6].flags = 0;      /* empty */
-    D_801A7AD8[6].card_id = 0;
+    gDuel_aCardRecords[6].status.f.flags = 0;      /* empty */
+    gDuel_aCardRecords[6].card_id = 0;
     gMonsterEffects.face_up[6] = 1;
     assert(MonsterEffects_ConditionsMet(5, &eff) == 0);
 
@@ -1126,8 +1132,8 @@ static void test_lowest_and_highest_atk_condition(void)
 
     /* Stale S.card in slot 6 with 0 ATK must not disqualify slot 5 as lowest */
     gMonsterEffects.card[6] = 99; /* stale */
-    D_801A7AD8[6].flags = 0;      /* empty */
-    D_801A7AD8[6].card_id = 0;
+    gDuel_aCardRecords[6].status.f.flags = 0;      /* empty */
+    gDuel_aCardRecords[6].card_id = 0;
     gMonsterEffects.face_up[6] = 1;
     gDuel_adwCardStats[6] = 0;
     assert(MonsterEffects_ConditionsMet(5, &eff_low) == 1);
@@ -1405,68 +1411,68 @@ static void test_piercing_damage(void)
     gDuel_wSceneStateFlags = PHASE_BATTLE;
     gMonsterEffects.trap_battle_record[0] = 5;
     gMonsterEffects.trap_battle_record[1] = 20;
-    D_8009B1D5 = 0; /* Player's turn: player monster 5 attacks opponent monster 20 */
+    gDuel_bActiveSide = 0; /* Player's turn: player monster 5 attacks opponent monster 20 */
 
-    /* Case A: Defender is in ATTACK position (D_8009B178[1] & 0x800 == 0) */
-    D_8009B178[1] = 0;
+    /* Case A: Defender is in ATTACK position (gDuel_awSavedRecordFlags[1] & 0x800 == 0) */
+    gDuel_awSavedRecordFlags[1] = 0;
     gDuel_adwCardStats[5] = 2500 | (1000 << 16);  /* ATK 2500 */
     gDuel_adwCardStats[20] = 1200 | (1500 << 16); /* DEF 1500 */
-    D_8009B174 = 4;
+    gDuel_bSceneSubStep = 4;
     s_mock_last_damage_amount = 0;
     MonsterEffects_Update();
     assert(s_mock_last_damage_amount == 0); /* No piercing on attack position */
 
-    /* Case B: Defender is in DEFENSE position (D_8009B178[1] & 0x800 != 0) */
-    D_8009B178[1] = 0x800;
+    /* Case B: Defender is in DEFENSE position (gDuel_awSavedRecordFlags[1] & 0x800 != 0) */
+    gDuel_awSavedRecordFlags[1] = 0x800;
     MonsterEffects_Battle(); /* Reset state for new battle */
-    D_8009B174 = 4;
+    gDuel_bSceneSubStep = 4;
     s_mock_last_damage_amount = 0;
-    D_8009B1A4[1] = 0;
-    D_8009B1C8->rank.effective_attacks = 0;
+    gDuel_awBattleDamage[1] = 0;
+    gDuel_pActiveSideState->rank.effective_attacks = 0;
     MonsterEffects_Update();
     assert(s_mock_last_damaged_side == 1);     /* Opponent takes damage */
     assert(s_mock_last_damage_amount == 1000); /* 2500 ATK - 1500 DEF = 1000 */
-    assert(D_8009B1A4[1] == 1000);             /* Popup set for retail battle state 8 */
-    assert(D_8009B1C8->rank.effective_attacks == 0); /* Piercing does not count as an effective_attacks rank penalty */
+    assert(gDuel_awBattleDamage[1] == 1000);             /* Popup set for retail battle state 8 */
+    assert(gDuel_pActiveSideState->rank.effective_attacks == 0); /* Piercing does not count as an effective_attacks rank penalty */
 
     /* Subsequent frames in the same battle do NOT re-inflict LP damage */
     s_mock_last_damage_amount = 0;
     MonsterEffects_Update();
     assert(s_mock_last_damage_amount == 0);
 
-    /* Case C: State 8 hit presentation maintains D_8009B1A4[1] and populates Effect 2 request */
-    D_8009B1A4[1] = 0; /* simulate retail state 3 overwriting to 0 */
-    D_8009B174 = 8;
-    D_8009B1B9 = 1;
+    /* Case C: State 8 hit presentation maintains gDuel_awBattleDamage[1] and populates Effect 2 request */
+    gDuel_awBattleDamage[1] = 0; /* simulate retail state 3 overwriting to 0 */
+    gDuel_bSceneSubStep = 8;
+    gDuel_bPresentationCursor = 1;
     DuelEffectRequest mock_eff_req = {0};
-    D_8009B17C = (u8 *)&mock_eff_req;
+    gDuelEffect_pTrackedRequest = &mock_eff_req;
     MonsterEffects_Update();
-    assert(D_8009B1A4[1] == 1000);         /* Restored to piercing damage for State 8 */
-    assert(mock_eff_req.field_12 == 1000); /* Damage number set for slash text */
-    assert(mock_eff_req.field_1A == 1);    /* 1000 / 1000 = tier 1 medium slash effect */
-    D_8009B17C = 0;
+    assert(gDuel_awBattleDamage[1] == 1000);         /* Restored to piercing damage for State 8 */
+    assert(mock_eff_req.number == 1000); /* Damage number set for slash text */
+    assert(mock_eff_req.phase == 1);    /* 1000 / 1000 = tier 1 medium slash effect */
+    gDuelEffect_pTrackedRequest = 0;
 
     /* Multi-frame battle cleanup (state 11): runs over many frames (fading out sprites).
      * It must NEVER re-apply damage or prematurely reset during these frames! */
-    D_8009B174 = 11;
+    gDuel_bSceneSubStep = 11;
     for (int frame = 0; frame < 30; frame++) {
         s_mock_last_damage_amount = 0;
         MonsterEffects_Update();
         assert(s_mock_last_damage_amount == 0); /* MUST NOT deal damage again across 30 frames */
     }
     assert(gMonsterEffects.piercing_applied == 1);
-    assert(D_800E9FF0[1].life_points.signed_value == 7000); /* Only 1000 damage total, not 30,000! */
+    assert(gDuel_aSideStates[1].life_points.signed_value == 7000); /* Only 1000 damage total, not 30,000! */
 
     /* Phase 12 (result outro) is not a battle phase: piercing state resets and does not re-run */
-    int eff_attacks_before = D_8009B1C8->rank.effective_attacks;
-    D_8009B174 = 4;
+    int eff_attacks_before = gDuel_pActiveSideState->rank.effective_attacks;
+    gDuel_bSceneSubStep = 4;
     s_mock_last_damage_amount = 0;
     gDuel_wSceneStateFlags = 12;
     MonsterEffects_Update();
     assert(gMonsterEffects.piercing_applied == 0);
     assert(gMonsterEffects.piercing_damage == 0);
     assert(s_mock_last_damage_amount == 0);
-    assert(D_8009B1C8->rank.effective_attacks == eff_attacks_before);
+    assert(gDuel_pActiveSideState->rank.effective_attacks == eff_attacks_before);
 
     /* Case D: Attack trap removes the attacker (S.battle_abort set): piercing must not apply from stale zone data */
     gDuel_wSceneStateFlags = PHASE_BATTLE;
@@ -1478,13 +1484,13 @@ static void test_piercing_damage(void)
     MonsterEffects_Removed(5);
     assert(gMonsterEffects.battle_abort == 1);
     gMonsterEffects.trap_pending = 0;
-    D_8009B174 = 4;
-    D_8009B1A4[1] = 0;
+    gDuel_bSceneSubStep = 4;
+    gDuel_awBattleDamage[1] = 0;
     s_mock_last_damage_amount = 0;
     assert(MonsterEffects_HasPiercingDamage(5, 20) == 0);
     MonsterEffects_Update();
     assert(s_mock_last_damage_amount == 0);
-    assert(D_8009B1A4[1] == 0);
+    assert(gDuel_awBattleDamage[1] == 0);
     assert(gMonsterEffects.piercing_applied == 0);
     assert(MonsterEffects_BattleAbortMask() == 1);
     assert(gMonsterEffects.battle_abort == 0);
@@ -1635,11 +1641,11 @@ static void test_piercing_damage(void)
         /* Slot 5 has base ATK 1800 (>= 1000), so its face_up boost (+2000 to all) applies to slot 20 (300 -> 2300) */
         gDuel_adwCardStats[5] = 1800 | (1000 << 16);
         gDuel_adwCardStats[20] = 300 | (1500 << 16);
-        assert((Duel_CalcCardStats(&D_801A7AD8[20]) & 0xFFFF) == 2300);
+        assert((Duel_CalcCardStats(&gDuel_aCardRecords[20]) & 0xFFFF) == 2300);
         assert(MonsterEffects_HasPiercingDamage(5, 20) == 1);
         /* If slot 5 has base ATK 500 (< 1000), condition 1 must NOT see its own +2000 boost via cleared s_evaluating_stats */
         gDuel_adwCardStats[5] = 500 | (1000 << 16);
-        assert((Duel_CalcCardStats(&D_801A7AD8[5]) & 0xFFFF) == 500);
+        assert((Duel_CalcCardStats(&gDuel_aCardRecords[5]) & 0xFFFF) == 500);
         s_test_effect_count = 1;
         gDuel_adwCardStats[5] = 1800 | (1000 << 16);
     }
@@ -1803,7 +1809,7 @@ static void test_piercing_damage(void)
     eff_ex.battle_modifier = MONSTER_BATTLE_MOD_ATTACKED_BY_TYPE;
     eff_ex.attacker_type = 130;
     s_test_effects_ex[0] = eff_ex;
-    D_801A7AD8[5].card_id = 1;
+    gDuel_aCardRecords[5].card_id = 1;
     s_mock_type[1] = 130;
     assert(MonsterEffects_BattleImmunity(-1, 20) == 0);
     assert(MonsterEffects_BattleImmunity(5, 20) == -1);
@@ -1849,7 +1855,7 @@ static void test_conditions_during_battle_deactivated_records(void)
     cond->value = 3000;
     cond->presence = 1;
     gDuel_adwCardStats[20] = 3000 | (2500 << 16);
-    D_801A7AD8[20].attack = 3000;
+    gDuel_aCardRecords[20].attack = 3000;
 
     /* Set up control_level condition: requires Level >= 8 under opponent control */
     memset(&eff_lvl, 0, sizeof(eff_lvl));
@@ -1873,7 +1879,7 @@ static void test_conditions_during_battle_deactivated_records(void)
 
     /* Set up lowest_atk and highest_atk conditions */
     gDuel_adwCardStats[5] = 300 | (300 << 16);
-    D_801A7AD8[5].attack = 300;
+    gDuel_aCardRecords[5].attack = 300;
     memset(&eff_lowest, 0, sizeof(eff_lowest));
     eff_lowest.cond_count = 1;
     eff_lowest.conditions[0].type = MONSTER_COND_LOWEST_ATK;
@@ -1889,8 +1895,8 @@ static void test_conditions_during_battle_deactivated_records(void)
     cond->type = MONSTER_COND_MORE_MONSTERS;
 
     /* Simulate DuelScene_UpdateFieldActions deactivating both battlers */
-    D_801A7AD8[5].flags &= ~DUEL_CARD_FLAG_OCCUPIED;
-    D_801A7AD8[20].flags &= ~DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[5].status.f.flags &= ~DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[20].status.f.flags &= ~DUEL_CARD_FLAG_OCCUPIED;
 
     /* 1. Outside PHASE_BATTLE, deactivated records are not treated as present */
     gDuel_wSceneStateFlags = PHASE_FIELD;
@@ -1919,13 +1925,13 @@ static void test_conditions_during_battle_deactivated_records(void)
     assert(MonsterEffects_ConditionsMet(5, &eff_count) == 0);
 
     /* Add an ally monster to player's row */
-    D_801A7AD8[6].card_id = 50;
-    D_801A7AD8[6].flags = DUEL_CARD_FLAG_OCCUPIED;
+    gDuel_aCardRecords[6].card_id = 50;
+    gDuel_aCardRecords[6].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gMonsterEffects.card[6] = 50;
     gMonsterEffects.face_up[6] = 1;
     /* Now player has 2 monsters (deactivated slot 5 + slot 6) and opp has 1 (deactivated slot 20) */
     assert(MonsterEffects_ConditionsMet(5, &eff_count) == 1);
-    D_801A7AD8[6].flags = 0;
+    gDuel_aCardRecords[6].status.f.flags = 0;
     gMonsterEffects.card[6] = 0;
 
     /* 3. Battle immunity with named_card naming itself in 2D battle (phase 9) */
@@ -1940,10 +1946,10 @@ static void test_conditions_during_battle_deactivated_records(void)
 
     assert(MonsterEffects_HasBattleImmunity(20) == 1);
     /* In 2D battle resolution, retail marks defender for destruction: */
-    D_8009B1B0[1] = -1;
-    D_8009B174 = 4;
+    gDuel_abBattleOutcome[1] = -1;
+    gDuel_bSceneSubStep = 4;
     MonsterEffects_Update();
-    assert(D_8009B1B0[1] == 1); /* Spared by battle immunity! */
+    assert(gDuel_abBattleOutcome[1] == 1); /* Spared by battle immunity! */
 
     /* 4. Piercing damage with condition during phase 9 with deactivated records */
     s_test_effects[0].action = MONSTER_DO_PIERCING;
@@ -1962,7 +1968,7 @@ static void test_conditions_during_battle_deactivated_records(void)
     s_test_effects_ex[0].conditions[0] = eff_named.conditions[0]; /* named_card 18 */
     {
         int atk = 0, def = 0;
-        MonsterEffects_Stats(&D_801A7AD8[5], &atk, &def);
+        MonsterEffects_Stats(&gDuel_aCardRecords[5], &atk, &def);
         assert(atk == 500 && def == 200);
     }
     s_test_effect_count = 0;

@@ -21,6 +21,7 @@
 #include "pc/mods/json.h"
 #include "pc/debug/log.h"
 #include "pc/platform/paths.h"
+#include "pc/platform/loading.h"
 #include "pc/compat/fs.h"
 #include "pc/cards/art.h"
 #include "pc/render/texture_pack.h"
@@ -230,14 +231,14 @@ int Duelists_ReplacesBust(int duelist)
 }
 
 /* The text id the disc names a duelist by: FreeDuel_PlaceCursor and the duel's
- * reward step both put `id - 31960` in D_8009B32E, which for duelist 1 reads
+ * reward step both put `id - 31960` in gText_StagedStringId, which for duelist 1 reads
  * back as 0x8329. Only the disc's own thirty-nine are in it -- 0x8350 onwards
  * are the campaign's location names. */
 #define DUELIST_NAME_TEXT_BASE 0x8328
 /* An added duelist's, which nothing on the disc answers for: one id each from
  * 0xFF00 up, clear of the disc's strings, of the port's own block
- * (TEXT_OWN_FIRST to TEXT_OWN_LAST, text.h) and of the composed ids handed out
- * from 0xFFFF down (cards/drops.h, cards/passwords.h, page_box.h). The last
+ * (TEXT_OWN_FIRST to TEXT_OWN_LAST, text.h) and of the composed ids at
+ * 0xFFF0-0xFFFF (translation.c lists them). The last
  * duelist an id can name, 127, lands at 0xFF57. */
 #define DUELIST_NAME_TEXT_ADDED 0xFF00
 
@@ -1067,6 +1068,7 @@ static void read_duelist_folder(const char *mod, const char *directory)
     for (i = 0; i < count; i++) {
         char file[1200], error[256];
         JsonDocument *document;
+        Loading_Step("Duelists", (unsigned)i, (unsigned)count);
         if (snprintf(file, sizeof file, "%s/%s.json", path, names[i].name) >= (int)sizeof file) continue;
         document = Json_ParseFile(file, error, sizeof error);
         if (!document) {
@@ -1181,7 +1183,7 @@ static void settle_ai(Duelist *one)
     for (field = 0; field < DUELIST_AI_FIELDS; field++)
         if (!one->ai_given[field]) one->ai[field] = row[field];
     /* Byte 0 is how many cards from the hand on the AI looks through
-       (Ai_GetHandSize): the disc's run from 5 to 20, and its fusion search
+       (Ai_GetHandSearchCount): the disc's run from 5 to 20, and its fusion search
        keeps a flag per card for no more than that. A row it borrows is
        one of those, or another mod's already held to them. */
     if (one->ai_given[0] && (one->ai[0] < 5 || one->ai[0] > 20)) {

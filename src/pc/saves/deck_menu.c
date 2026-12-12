@@ -4,13 +4,15 @@
 #include "flow_text.h"
 #include "pc/platform/button_layout.h"
 #include "pc/platform/menu.h"
+#include "pc/platform/overlay_pointer.h"
 #include "deck_slots.h"
 #include "save_menu.h"
 #include "save_slots.h"
 #include "types.h"
-#include "game/save_data.h"
-#include "game/build_deck_transition_state.h"
+#include "game/mem_card.h"
+#include "game/build_deck.h"
 #include "pc/cards/cards.h"
+#include "pc/debug/recorder.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/platform.h"
 #include "pc/platform/settings.h"
@@ -20,9 +22,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern u8 D_8009B26C;            /* the active mode (main_mode_state.h) */
+extern u8 gMain_bActiveModeState;            /* the active mode (main_mode_state.h) */
 extern u8 gMain_bMenuID;         /* the main menu's entry: 0-4 the title's, 5-10 a loaded game's */
-extern u32 D_801D9000[];         /* gText_adwGlyphCodeTable: glyph -> Shift-JIS, low half */
+extern u32 gText_aGlyphLookup[];         /* gText_adwGlyphCodeTable: glyph -> Shift-JIS, low half */
 extern s32 gDuel_adwCardStats[]; /* ATK in bits 0-8 (x10), type in 26-30 */
 void SD_SEPlayFull(u32 id);
 u32 Text_LookupString(s32 bank, s32 id);
@@ -35,16 +37,16 @@ unsigned Memories_PresentedFrames(void);
 #define MODE_FREE_DUEL 6
 #define MODE_DUEL 3
 #define MODE_BUILD_DECK 7
-extern u8 D_8009B26E; /* main_run_duel.c: Main_RunDuel's step, 0x80 once set up */
+extern u8 gMain_bModeRunnerStep; /* main_run_duel.c: Main_RunDuel's step, 0x80 once set up */
 extern u8 gDuel_bEffectState; /* duel_effect.h: the card viewer and the like */
 #define MODE_MENU 8
 
 /* The campaign's card shop (the only way to Build Deck in the present, which
  * has no map): Script_OpSavePrompt, scene-script command 13 in the low bits
- * of D_8009B27C (script_state.h). Its menu waits for a choice once opened
+ * of gScript_wCommandWord (script_state.h). Its menu waits for a choice once opened
  * (0x4000) and while no other state of it runs: sliding in, the memory card,
  * the incomplete-deck notice, the title confirm, leaving, and their steps. */
-extern u16 D_8009B27C;
+extern u16 gScript_wCommandWord;
 #define SCRIPT_COMMAND_SHOP 13
 #define SHOP_OPEN 0x4000u
 #define SHOP_BUSY (0x2000u | 0x1000u | 0x0800u | 0x0400u | 0x0200u | 0x0080u)
@@ -77,6 +79,14 @@ static struct {
 } menu;
 
 static int requested, allowed, holding, item_enabled = -1, shown_rows = DECK_SLOT_COUNT;
+/* Where the last draw put what the mouse can point at (pointer_pad), in the
+ * canvas's pixels. Good while the menu shows the view and the first slot it
+ * was drawn for. */
+static struct {
+    int valid, view, top;
+    int x, y, w, row_h, rows;   /* the slots: the highlight's left and width, the first one's top */
+    int button[2][4];           /* the Yes and No of the confirm: x, y, w, h */
+} hit;
 static unsigned last_poll = 0xffffff00u, previous_bits;
 
 /* --- the decks: a draft beside the save -----------------------------------
@@ -103,10 +113,10 @@ static int duel_pick; /* the list is the duel's (DeckMenu_DuelChestEntry) */
  * the duel's own way in stays the game's. */
 static int duel_list;
 static int list_after_build_deck; /* F6 in Build Deck: its way out goes to the list */
-extern u8 D_8009B269; /* main_mode_state.h: where Build Deck returns to */
+extern u8 gMain_bReturnMode; /* main_mode_state.h: where Build Deck returns to */
 
 
-static SaveDataWorkspace *workspace(void) { return (SaveDataWorkspace *)D_801D0000; }
+static SaveDataWorkspace *workspace(void) { return &gSaveData_Workspace; }
 static int live(unsigned frame) { return frame - last_poll <= 2; }
 static void changed(void) { menu.changes++; }
 
@@ -135,7 +145,7 @@ static int build_deck_idle(void)
 {
     const BuildDeckTransitionState *screen = gBuildDeck_pState;
     unsigned step;
-    if (!screen || !(((D_8009B26C & 0x1F) == MODE_BUILD_DECK && (D_8009B26C & 0x40)) || duel_chest())) return 0;
+    if (!screen || !(((gMain_bActiveModeState & 0x1F) == MODE_BUILD_DECK && (gMain_bActiveModeState & 0x40)) || duel_chest())) return 0;
     step = screen->state & 0x3F;
     return (step == 2 || step == 3) && !(screen->state & 0x4000) && screen->transition_ticks == 0 &&
            gDuel_bEffectState == 0;
@@ -143,25 +153,25 @@ static int build_deck_idle(void)
 
 static int screen_allowed(int where)
 {
-    int mode = D_8009B26C & 0x1F;
+    int mode = gMain_bActiveModeState & 0x1F;
     /* The main menu shows Campaign, Free Duel... only for a loaded game; a
      * save left in the workspace by a jump to the title is not one. */
     if (where == DECK_MENU_TITLE_MENU || mode == MODE_MENU) return gMain_bMenuID >= 5;
     if (mode == MODE_CAMPAIGN) {
-        unsigned state = D_8009B27C;
+        unsigned state = gScript_wCommandWord;
         return (state & 0x1F) == SCRIPT_COMMAND_SHOP && (state & SHOP_OPEN) && !(state & SHOP_BUSY);
     }
     /* Build Deck being entered, before it copies the deck (0x40 clear), or
      * waiting on a pane, where the list is reached by leaving it (back_to_list). */
-    if (mode == MODE_BUILD_DECK) return (picking == PICK_OPEN && !(D_8009B26C & 0x40)) || build_deck_idle();
+    if (mode == MODE_BUILD_DECK) return (picking == PICK_OPEN && !(gMain_bActiveModeState & 0x40)) || build_deck_idle();
     /* The duel's own chest (Main_RunDuel's first step), the same way. */
-    if (mode == MODE_DUEL) return (picking == PICK_OPEN && D_8009B26E == 0) || build_deck_idle();
+    if (mode == MODE_DUEL) return (picking == PICK_OPEN && gMain_bModeRunnerStep == 0) || build_deck_idle();
     return mode == MODE_CAMPAIGN_MAP || mode == MODE_FREE_DUEL;
 }
 
-/* Main_RunDuel's first step (D_8009B26E 0) is Build Deck's screen before
+/* Main_RunDuel's first step (gMain_bModeRunnerStep 0) is Build Deck's screen before
  * the duel: set up (0x80), it runs until left, and the duel follows. */
-static int duel_chest(void) { return (D_8009B26C & 0x1F) == MODE_DUEL && D_8009B26E == 0x80; }
+static int duel_chest(void) { return (gMain_bActiveModeState & 0x1F) == MODE_DUEL && gMain_bModeRunnerStep == 0x80; }
 
 static void card_name(int id, char *out, size_t size)
 {
@@ -169,12 +179,12 @@ static void card_name(int id, char *out, size_t size)
     size_t n = 0;
     if (!text) {
         /* The game's own lookup: the global bank, string 0x8000 + id. Not
-         * its arithmetic here: at -O2 clang folds `(uintptr_t)D_801D5800 &
+         * its arithmetic here: at -O2 clang folds `(uintptr_t)gText_GlobalStringOffsets &
          * 0xFFFF0000` (a pinned symbol) to 0 and keeps only the offset. */
         text = (const unsigned char *)(uintptr_t)Text_LookupString(0, 0x8000 + Cards_BaseId(id));
     }
     for (; *text < 0xFE && n + 1 < size; text++) {
-        unsigned code = D_801D9000[*text] & 0xFFFFu;
+        unsigned code = gText_aGlyphLookup[*text] & 0xFFFFu;
         out[n++] = code ? SaveSlots_Ascii(code) : ' ';
     }
     out[n] = 0;
@@ -388,7 +398,7 @@ static int chest_left(void)
 void DeckMenu_BuildDeckLeft(void)
 {
     /* Entered again, to the list, instead of where it returns to. */
-    if (chest_left()) D_8009B26C = MODE_BUILD_DECK;
+    if (chest_left()) gMain_bActiveModeState = MODE_BUILD_DECK;
 }
 
 int DeckMenu_BuildDeckEntry(void)
@@ -416,7 +426,7 @@ int DeckMenu_DuelChestLeft(void)
 
 /* The screen asked for in Build Deck (F6 on a pane): the deck was already
  * picked as it opened, so it is left the way Circle leaves it, the step
- * func_800339D0 that writes the deck back (and asks first when it is not
+ * BuildDeck_UpdateExitConfirmation that writes the deck back (and asks first when it is not
  * forty cards), and entered again to the list (DeckMenu_BuildDeckLeft). */
 static void back_to_list(void)
 {
@@ -436,7 +446,7 @@ static void cancel_pick(void)
         return;
     }
     picking = PICK_NONE;
-    D_8009B26C = D_8009B269; /* as Build Deck's own way out, already faded */
+    gMain_bActiveModeState = gMain_bReturnMode; /* as Build Deck's own way out, already faded */
     DeckMenu_Close();
 }
 
@@ -447,10 +457,21 @@ static void choose(void)
 }
 
 /* The pad in the layout the game gets: View > Japanese buttons exchanges
- * Cross and Circle here too, so the slots confirm like the screen under them. */
+ * Cross and Circle here too, so the slots confirm like the screen under them.
+ * While a replay is recorded or played the bits are the ones the recorder
+ * gave the game at the last VBlank (what the I lines hold: the viewer's keys
+ * and a control client's pad when recording, the file's when playing), never
+ * the keys and the mouse now: the list is something the game opens (the
+ * shop, Build Deck, the duel's chest), so what it is answered with has to
+ * be in the file. */
 static unsigned pad_bits(void)
 {
-    return ButtonLayout_Apply(Platform_Pad(0), Platform_PadFixedBits(0), Settings_Get(SET_JP_BUTTONS));
+    uint16_t bits, fixed;
+    if (!Recorder_DeckScreenPad(&bits, &fixed)) {
+        bits = Platform_Pad(0);
+        fixed = Platform_PadFixedBits(0);
+    }
+    return ButtonLayout_Apply(bits, fixed, Settings_Get(SET_JP_BUTTONS));
 }
 
 static void show(void)
@@ -458,6 +479,7 @@ static void show(void)
     char name[16];
     previous_bits = pad_bits(); /* a button already down is not a press */
     holding = 1;
+    hit.valid = 0;
     menu.top = 0;
     if (!allowed) {
         message(1, "Decks open on the main menu, the map, a card shop, Free Duel and Build Deck.");
@@ -481,8 +503,18 @@ void DeckMenu_Close(void)
     changed();
 }
 
+void DeckMenu_HostClose(void)
+{
+    uint16_t bits, fixed;
+    /* Esc and Back are no pad bits, so no recording could hold them and no play do them: while a replay is
+     * recorded or played the list is left with Circle, which is. */
+    if (Recorder_DeckScreenPad(&bits, &fixed)) return;
+    DeckMenu_Close();
+}
+
 int DeckMenu_Active(void) { return menu.view != VIEW_CLOSED; }
 int DeckMenu_HoldsPads(void) { return menu.view != VIEW_CLOSED || holding; }
+int DeckMenu_Pending(void) { return requested; }
 
 void DeckMenu_Request(void)
 {
@@ -620,6 +652,39 @@ static void press(unsigned pressed)
     }
 }
 
+/* The mouse over the list: the slot it is on is the cursor once it moves
+ * there, and a left click is Cross on it (or on the Yes or No it is over, or
+ * on a message). The pad bits that stand for it, to add to the pad's. Right
+ * click and the wheel are the pad's own Circle, Up and Down. */
+static unsigned pointer_pad(int x, int y, int moved, int clicked)
+{
+    int i;
+    if (menu.view == VIEW_MESSAGE) return clicked ? PAD_CROSS : 0;
+    if (!hit.valid || hit.view != menu.view || hit.top != menu.top) return 0;
+    if (menu.view == VIEW_CONFIRM) {
+        for (i = 0; i < 2; i++) {
+            const int *b = hit.button[i];
+            if (x < b[0] || x >= b[0] + b[2] || y < b[1] || y >= b[1] + b[3]) continue;
+            if ((moved || clicked) && menu.choice != i) {
+                menu.choice = i;
+                SD_SEPlayFull(SOUND_MOVE);
+                changed();
+            }
+            return clicked ? PAD_CROSS : 0;
+        }
+        return 0;
+    }
+    if (x < hit.x || x >= hit.x + hit.w || y < hit.y || y >= hit.y + hit.rows * hit.row_h) return 0;
+    i = menu.top + (y - hit.y) / hit.row_h;
+    if (i >= DECK_SLOT_COUNT) return 0;
+    if ((moved || clicked) && i != menu.cursor) {
+        menu.cursor = i;
+        SD_SEPlayFull(SOUND_MOVE);
+        changed();
+    }
+    return clicked ? PAD_CROSS : 0;
+}
+
 void DeckMenu_Poll(int where)
 {
     unsigned bits, pressed;
@@ -652,6 +717,13 @@ void DeckMenu_Poll(int where)
         DeckMenu_Close();
         return;
     }
+    {
+        int x, y, moved, clicked;
+        uint16_t unused_bits, unused_fixed;
+        /* Not while a replay is recorded or played: a hover or a click is no pad in the file. */
+        if (!Recorder_DeckScreenPad(&unused_bits, &unused_fixed) && OverlayPointer_Read(&x, &y, &moved, &clicked))
+            pressed |= pointer_pad(x, y, moved, clicked);
+    }
     press(pressed);
 }
 
@@ -667,7 +739,7 @@ void DeckMenu_Frame(unsigned frame)
             at = "";
         } else if (frame >= when) {
             at = *end == ',' ? end + 1 : end;
-            DeckMenu_Request();
+            Recorder_DeckSlots(); /* as F6 is: a recording writes the request at its next point, a play has its own */
         } else {
             break;
         }
@@ -889,6 +961,10 @@ void DeckMenu_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
     }
     text(canvas, px + 14 * s, py + 20 * s, menu.title, COLOR_TITLE);
     list_y = py + 38 * s;
+    hit.valid = 1;
+    hit.view = menu.view;
+    hit.top = menu.top;
+    hit.x = px + 6 * s, hit.y = list_y, hit.w = pw - 12 * s, hit.row_h = row_h, hit.rows = rows;
     for (i = 0; i < rows && menu.top + i < DECK_SLOT_COUNT; i++) {
         int slot = menu.top + i, ry = list_y + i * row_h, cy = ry + row_h / 2;
         const char *status = status_text(slot);
@@ -937,6 +1013,7 @@ void DeckMenu_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
         for (i = 0; i < 2; i++) {
             int chosen = i == menu.choice, left = bx + i * (bw + 16 * s);
             fill(canvas, left, by + 62 * s, bw, 24 * s, chosen ? 0x3a5aa8u : 0x22263au, 255);
+            hit.button[i][0] = left, hit.button[i][1] = by + 62 * s, hit.button[i][2] = bw, hit.button[i][3] = 24 * s;
             centred(canvas, left, bw, by + 74 * s, labels[i], chosen ? COLOR_TEXT : COLOR_DIM);
         }
     } else if (menu.view == VIEW_MESSAGE) {

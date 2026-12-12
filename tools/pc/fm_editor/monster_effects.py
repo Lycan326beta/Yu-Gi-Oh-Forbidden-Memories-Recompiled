@@ -38,7 +38,7 @@ EACH_FIELDS = ("its owner's field", "the opponent's field", "the field")
 EACH_DO = ("boost", "heal", "damage")
 NO_EACH = "\u2014"
 
-# Conditions (API 19): requirements under which a while face-up effect applies.
+# Conditions (API 34): requirements under which a while face-up effect applies.
 CONDITIONS = (
     "named_card",
     "stat_threshold",

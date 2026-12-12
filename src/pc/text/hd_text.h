@@ -6,7 +6,7 @@
  * cells. The pictures are 4-bit indices like the cells, with the cells'
  * dark outline and their shading row by row, so they go through
  * the text's own palettes: colors, fades, flashes and semi-transparency are
- * the game's. func_80035E20 marks the glyph primitives (HD_TEXT_MARK), and
+ * the game's. TextBox_DrawEntries marks the glyph primitives (HD_TEXT_MARK), and
  * only those are drawn from the pictures; a glyph no font can set (an icon)
  * stays as it was. The software picture, and 1x, never change. */
 #include <stdint.h>
@@ -24,9 +24,16 @@ int HdText_Enabled(void);
  * and again when the cell's pixels change. Returns 0 when there is none. */
 int HdText_Cell(int bank, int page_x, int page_y, int large, int u, int v, int factor, int *atlas_u, int *atlas_v);
 
+/* A glyph's picture in the atlas, for a code mod drawing on the CPU (FPS
+ * Duels' ui.c): HdText_Cell's for bank 0, page (640, 0), so it may place
+ * the glyph in the atlas first, as that does, but does not take the atlas's
+ * dirty rows. Valid until the next atlas operation; `stride` is bytes/row.
+ * NULL when the glyph has no cell. */
+const uint8_t *HdText_CellPixels(int large, int u, int v, int factor, int *stride);
+
 /* Card titles: the game's plate for a card (96 x 14 texels, 4-bit) set
  * anew from the card's name (CardArt_TitlePicture) at `factor`, so a card
- * a mod adds and a translated name read like the rest. func_800289BC tells
+ * a mod adds and a translated name read like the rest. CardPreview_HandleResourceTransfer tells
  * where it put a card's plate; a 4-bit primitive sampling those words
  * (while they are still the plate) draws from the picture: where the
  * title's texel (0, 0) is in the atlas, and in the page (title_u, title_v),

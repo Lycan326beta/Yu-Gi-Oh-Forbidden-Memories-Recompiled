@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runtime test for Mod API 19: Monster Effects Conditions and Battle Immunity.
+"""Runtime test for Mod API 34: Monster Effects Conditions and Battle Immunity.
 
 Verifies:
 1. Unconditional battle immunity: Monster survives battle against a stronger monster,

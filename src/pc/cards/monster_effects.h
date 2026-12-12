@@ -33,8 +33,8 @@ enum {
     MONSTER_DO_DESTROY,      /* the other side's monsters (or the one it battles) destroyed, as Warrior
                               * Elimination destroys */
     MONSTER_DO_CHANGE_FIELD, /* make the selected declared field active */
-    MONSTER_DO_BATTLE_IMMUNITY, /* cannot be destroyed by battle (API 19) */
-    MONSTER_DO_PIERCING,     /* inflicts piercing battle damage when attacking defense monsters (API 19) */
+    MONSTER_DO_BATTLE_IMMUNITY, /* cannot be destroyed by battle (API 34) */
+    MONSTER_DO_PIERCING,     /* inflicts piercing battle damage when attacking defense monsters (API 34) */
     MONSTER_DO_COUNT
 };
 enum {
@@ -56,7 +56,7 @@ enum {
     MONSTER_EACH_COUNT
 };
 
-/* Conditions (API 19): required state for a while-face-up effect to apply */
+/* Conditions (API 34): required state for a while-face-up effect to apply */
 enum {
     MONSTER_COND_NONE,
     MONSTER_COND_NAMED_CARD,        /* specific card is face up on field */
@@ -78,7 +78,7 @@ enum {
 #define MONSTER_COND_LP_LOWER MONSTER_COND_LOWER_LP
 #define MONSTER_COND_LP_HIGHER MONSTER_COND_HIGHER_LP
 
-/* Field spell options (API 19): for MONSTER_COND_FIELD_SPELL */
+/* Field spell options (API 34): for MONSTER_COND_FIELD_SPELL */
 enum {
     MONSTER_FIELD_ANY,       /* 0: any field spell active (gDuel_bTerrain != 0) */
     MONSTER_FIELD_FOREST,    /* 1: Forest (card 330) */
@@ -90,7 +90,7 @@ enum {
     MONSTER_FIELD_COUNT
 };
 
-/* Battle immunity modifiers (API 19): specific to MONSTER_DO_BATTLE_IMMUNITY */
+/* Battle immunity modifiers (API 34): specific to MONSTER_DO_BATTLE_IMMUNITY */
 enum {
     MONSTER_BATTLE_MOD_ALWAYS,          /* always immune to battle destruction (default) */
     MONSTER_BATTLE_MOD_FIRST_ATTACKED,  /* the first time it is attacked */
@@ -109,7 +109,7 @@ enum {
 #define MONSTER_BATTLE_MOD_SECOND_ATTACKED MONSTER_BATTLE_MOD_AFTER_2_ATTACKS
 #define MONSTER_BATTLE_MOD_THIRD_ATTACKED MONSTER_BATTLE_MOD_AFTER_3_ATTACKS
 
-/* Piercing damage modifiers (API 19): specific to MONSTER_DO_PIERCING */
+/* Piercing damage modifiers (API 34): specific to MONSTER_DO_PIERCING */
 enum {
     MONSTER_PIERCING_MOD_ALWAYS = 0,
     MONSTER_PIERCING_MOD_ATTACKS_TYPE = MONSTER_BATTLE_MOD_ATTACKED_BY_TYPE,
@@ -187,7 +187,7 @@ typedef struct MonsterEffect {
     signed short each_attribute;     /* what is counted: -1 any */
 } MonsterEffect;
 
-/* Extended effect data (API 19): stored in a parallel table indexed the
+/* Extended effect data (API 34): stored in a parallel table indexed the
  * same way as MonsterEffect, with its own accessor Cards_MonsterEffectsEx. */
 typedef struct MonsterEffectEx {
     /* Battle immunity & piercing modifiers (when action == MONSTER_DO_BATTLE_IMMUNITY or MONSTER_DO_PIERCING) */

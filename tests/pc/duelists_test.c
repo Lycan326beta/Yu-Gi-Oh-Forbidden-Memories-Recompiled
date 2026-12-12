@@ -134,6 +134,13 @@ int TexturePack_AddMade(const void *pixels, int words, int rows, int bpp, const 
     (void)x; (void)y; (void)w; (void)h;
     return 1;
 }
+int TexturePack_AddMadeSeeThrough(const void *pixels, int words, int rows, int bpp, const void *clut,
+                                  int clut_entries, const char *file, int x, int y, int w, int h)
+{
+    (void)pixels; (void)words; (void)rows; (void)bpp; (void)clut; (void)clut_entries; (void)file;
+    (void)x; (void)y; (void)w; (void)h;
+    return 0;
+}
 int Glyphs_Code(uint32_t character) { return (int)character; }
 uint32_t Glyphs_NextCharacter(const char **at) { return (unsigned char)*(*at)++; }
 int Paths_Contained(const char *path) { return path && strncmp(path, "..", 2) != 0; }
@@ -474,7 +481,7 @@ int main(void)
     build("{\"duelists\":[{\"id\":\"x\",\"copy\":\"Heishin\",\"ai\":[20,20,10,3,2]}]}", NULL);
     assert(Duelists_HidesFaceDown(40, 1) && !Duelists_HidesFaceDown(40, 0));
 
-    /* "search" is the row's byte 0, which Ai_GetHandSize reads: 5 to 20,
+    /* "search" is the row's byte 0, which Ai_GetHandSearchCount reads: 5 to 20,
      * the most the AI's fusion search keeps flags for; past either end it is
      * held there, and said so. */
     notes = 0;

@@ -19,6 +19,7 @@
 typedef struct {
     int id, effect, type, attack, defense, star, star2, flags;
     int worth; /* what a stat cut took off value(): a kill is worth as much */
+    int zone;  /* an own field monster's zone + 1 (HmBoard's battles); 0 another card */
 } HmCard;
 typedef struct {
     HmCard own[5], enemy[5], back[5], enemy_back[5], hand[HM_HAND];
@@ -32,11 +33,19 @@ typedef struct {
     unsigned char own_shields[5];   /* attacks own[i] survives before N-hit immunity expires */
     unsigned char own_shield_reset[5];   /* HM_RESET_* for own[i] multi-hit shield */
     unsigned char enemy_pierce[5];  /* bit i: enemy[j] inflicts piercing damage against own[i] */
+    /* What the two monsters' "combat" boosts on the monster each battles
+     * add to a battle's difference (the game's MonsterEffects_AiBattleEdge;
+     * their own boosts are in the stats): edge[i][j][d] to own i's ATK less
+     * enemy j's ATK (d 0) or DEF (d 1) when i attacks j; hit[j][i][d] to
+     * enemy j's ATK less own i's ATK or DEF when j attacks i. All 0 without
+     * such effects. */
+    int edge[5][5][2], hit[5][5][2];
 } HmBoard;
 typedef struct {
     int hand, fusion, guardian, attacks, defense, spells, effective;
     int materials, budget, blind_risk, material_cost, trades;
     int persistent_shield_attacks;
+    int blind_defense; /* weigh a face-down defender by what a failed attack costs */
 } HmOptions;
 typedef struct {
     HmCard (*card)(int id);
@@ -56,7 +65,7 @@ typedef struct {
 extern int (*Hm_StarMatchup)(int attacker, int defender);
 int Hm_StarBonus(int a, int b);
 int Hm_KeepValue(HmCard card);
-int Hm_ChooseStar(const HmBoard *, HmCard, int pinned);
+int Hm_ChooseStar(const HmBoard *, const HmOptions *, HmCard, int pinned);
 HmDecision Hm_PlanHand(const HmBoard *, const HmOptions *, const HmRules *);
 HmDecision Hm_PlanField(const HmBoard *, const HmOptions *, const HmRules *,
                         const HmDecision *retail);

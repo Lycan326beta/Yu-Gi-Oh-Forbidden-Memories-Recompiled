@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runtime combat scenarios test for Mod API 19: Battle Immunity & Piercing Damage.
+"""Runtime combat scenarios test for Mod API 34: Battle Immunity & Piercing Damage.
 
 Tests 10 total combat scenarios across both 2D and 3D battle modes:
   1. CPU Piercing vs Player Immune DEF (CPU pierces 0-battle-damage wall for LP damage)

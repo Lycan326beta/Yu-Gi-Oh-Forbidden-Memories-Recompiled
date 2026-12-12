@@ -1,6 +1,6 @@
-# Extended Monster Effects System (API 19)
+# Extended Monster Effects System (API 34)
 
-This document provides complete technical documentation for the extended monster effects system introduced in **Mod API 19** for **Yu-Gi-Oh! Forbidden Memories Recompiled**, covering both the native runtime engine (`src/pc/cards/monster_effects*.c`) and the FM Editor (`tools/pc/fm_editor/monster_effects*.py`).
+This document provides complete technical documentation for the extended monster effects system introduced in **Mod API 34** for **Yu-Gi-Oh! Forbidden Memories Recompiled**, covering both the native runtime engine (`src/pc/cards/monster_effects*.c`) and the FM Editor (`tools/pc/fm_editor/monster_effects*.py`).
 
 ---
 
@@ -33,7 +33,7 @@ This document provides complete technical documentation for the extended monster
 
 The monster effects system allows declarative triggered abilities, static aura effects, and combat modifiers to be attached to cards via the `"monster_effects"` array in `mod.json`.
 
-API 19 introduces:
+API 34 introduces:
 1. **Battle Immunity (`do: "battle_immunity"`)**: Continuous protection from combat destruction under `when: "face_up"`, with optional attack count limits or attacker filtering criteria.
 2. **Piercing Damage (`do: "piercing"`)**: Infliction of difference battle damage against defense-position monsters under `when: "face_up"`, accompanied by authentic 2D battle slash visuals and floating red damage numbers.
 3. **Dedicated Modifiers Architecture**: Attack-count caps and combat filtering criteria are modeled as effect-specific modifiers directly on the effect, kept strictly distinct from the general condition list.
@@ -58,8 +58,8 @@ API 19 introduces:
 - **`damage`**: Inflicts effect damage to opponent Life Points.
 - **`destroy`**: Removes qualifying monsters from the field.
 - **`magic`**: Triggers an existing spell effect by numeric ID.
-- **`battle_immunity`** *(API 19)*: Continuous battle destruction shield.
-- **`piercing`** *(API 19)*: Piercing combat damage against defense monsters.
+- **`battle_immunity`** *(API 34)*: Continuous battle destruction shield.
+- **`piercing`** *(API 34)*: Piercing combat damage against defense monsters.
 
 ---
 
@@ -232,7 +232,7 @@ Continuous effects under `when: "face_up"` (`boost`, `battle_immunity`, and `pie
 
 ## FM Editor Integration
 
-The FM Editor (`tools/pc/fm_editor`) provides complete graphical configuration for API 19 features.
+The FM Editor (`tools/pc/fm_editor`) provides complete graphical configuration for API 34 features.
 
 ### Action Pickers & Dynamic Modifiers Block
 - Selecting `"Cannot be destroyed by battle"` or `"Piercing damage"` reveals the dedicated **Modifiers** panel directly above the Conditions section.

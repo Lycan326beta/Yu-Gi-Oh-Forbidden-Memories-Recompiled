@@ -22,16 +22,13 @@
 #include "types.h"
 #include "game/display_object.h"
 #include "game/display_object_layout.h"
-#include "game/display_object_config.h"
-#include "game/display_object_helpers.h"
+#include "game/display_object_system.h"
 #include "game/fade.h"
 #include "game/input.h"
 #include "overlays/main_menu/frontend.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-enum { ENTRY_X = 0xA0 };   /* frontend.c: the entries' middle */
 
 /* The middle of each of the game's three pictures, measured on the retail
  * title (2026-09-29): a picture of a mod's own stands there, moved by the
@@ -45,8 +42,13 @@ static int open;                /* between TitleScreen_Opened and _Closed */
 /* View > Aspect 16:9: the picture has TITLE_WIDE_MARGIN more either side. */
 static int wide(void) { return Platform_Widescreen(); }
 static void show_layers(void);
+static void step_fade(void);
 static int prompt_level = 0x80; /* PRESS START's own pulse, under its tint */
 static int idle;
+/* A "fade" (title_config.h): the background drawn, the title's (0) or the
+ * menus' (1), lags the menu by a fade to black, then out of it; -1 takes
+ * the menu's at once (the title just opened). `fade` is the black, 0-255. */
+static int shown = -1, fade;
 
 int TitleScreen_Song(void)
 {
@@ -67,7 +69,7 @@ static int scale(uint32_t tint, int shift, int level)
 
 static void paint(DisplayObject *object, uint32_t tint, int level)
 {
-    u8 *color = (u8 *)&object->field_0C;
+    u8 *color = (u8 *)&object->rgb.word;
     color[0] = (u8)scale(tint, 16, level);
     color[1] = (u8)scale(tint, 8, level);
     color[2] = (u8)scale(tint, 0, level);
@@ -75,29 +77,12 @@ static void paint(DisplayObject *object, uint32_t tint, int level)
 
 static DisplayObject *layer(int i)
 {
-    return i == 0 ? D_80184558 : i == 1 ? D_8018455C : D_80184560;
+    return i == 0 ? gMainMenu_pTitleLogo : i == 1 ? gMainMenu_pCopyrightNotice : gMainMenu_pStartPrompt;
 }
 
 static DisplayObject *entry(int i)
 {
     return (DisplayObject *)gMain_apMenuEntries[i];
-}
-
-/* A slide MainMenu_StartFrontendEntryTransition has just begun (16 ticks
- * to go) runs to or from the entry's own x instead of the middle. */
-static void shift_slides(void)
-{
-    int i;
-    for (i = 0; i < TITLE_ENTRIES; i++) {
-        DisplayObject *object = entry(i);
-        int dx = TitleWide_X(&TitleConfig_Get()->items[i].wide, TitleConfig_Get()->items[i].x, wide());
-        if (!object || object->field_60 != 0x10 || !dx) continue;
-        if ((s16)object->field_38.h.field_38 == ENTRY_X) object->field_38.h.field_38 += dx;
-        if ((s16)object->field_34.h.field_36 == ENTRY_X) {
-            object->field_34.h.field_36 += dx;
-            object->field_30.h.field_30 = object->field_34.h.field_36;
-        }
-    }
 }
 
 static void tint_entries(void)
@@ -111,7 +96,7 @@ static void tint_entries(void)
 void TitleScreen_Opened(void)
 {
     int i;
-    DisplayObject *prompt = D_80184560;
+    DisplayObject *prompt = gMainMenu_pStartPrompt;
     open = 1;
     idle = 0;
     prompt_level = 0x80;
@@ -121,9 +106,9 @@ void TitleScreen_Opened(void)
         if (!object) continue;
         /* A picture of the mod's own stands in: the game's goes off the
          * screen but keeps running, PUSH START BUTTON's pulse and all. */
-        if (TitleImages_Ready(TITLE_IMAGE_LOGO + i, NULL, NULL)) object->field_30.h.field_32 = OFF_SCREEN;
-        object->field_30.h.field_30 += TitleWide_X(&TitleConfig_Get()->layers[i].wide, TitleConfig_Get()->layers[i].x, wide());
-        object->field_30.h.field_32 += TitleWide_Y(&TitleConfig_Get()->layers[i].wide, TitleConfig_Get()->layers[i].y, wide());
+        if (TitleImages_Ready(TITLE_IMAGE_LOGO + i, NULL, NULL)) object->xy.h.y = OFF_SCREEN;
+        object->xy.h.x += TitleWide_X(&TitleConfig_Get()->layers[i].wide, TitleConfig_Get()->layers[i].x, wide());
+        object->xy.h.y += TitleWide_Y(&TitleConfig_Get()->layers[i].wide, TitleConfig_Get()->layers[i].y, wide());
         if (TitleConfig_Get()->layers[i].hidden && i != 2) object->flags &= ~DISPLAY_OBJECT_FLAG_RENDERABLE;
         if (TitleConfig_Get()->layers[i].tint != 0xFFFFFF) paint(object, TitleConfig_Get()->layers[i].tint, 0x80);
     }
@@ -132,11 +117,10 @@ void TitleScreen_Opened(void)
      * already under way. */
     if (prompt && (!TitleConfig_Get()->press_start || TitleConfig_Get()->layers[2].hidden) && (prompt->flags & DISPLAY_OBJECT_FLAG_RENDERABLE)) {
         prompt->flags &= ~DISPLAY_OBJECT_FLAG_RENDERABLE;
-        D_80184597 = 0x80;
+        gMainMenu_bShadeLevel = 0x80;
     }
     Mods_SetMenuItemSource(TitleMenu_ItemName);
     TitleMenu_Opened();
-    shift_slides();
     TitleMenu_Place();
     tint_entries();
     show_layers();
@@ -145,6 +129,8 @@ void TitleScreen_Opened(void)
 void TitleScreen_Closed(void)
 {
     open = 0;
+    shown = -1;
+    fade = 0;
     TitleMenu_Closed();
 }
 
@@ -160,25 +146,27 @@ void TitleScreen_State(MemoriesState *state)
     open = 0;
     idle = 0;
     prompt_level = 0x80;
+    shown = -1;
+    fade = 0;
     if (Memories_StateChunk(state, "title-screen", fields, 3) && open) TitleImages_Prepare(TitleConfig_Load());
 }
 
 static int prompt_showing(void)
 {
-    return open && D_80184560 && (D_80184560->flags & DISPLAY_OBJECT_FLAG_RENDERABLE);
+    return open && gMainMenu_pStartPrompt && (gMainMenu_pStartPrompt->flags & DISPLAY_OBJECT_FLAG_RENDERABLE);
 }
 
 int TitleScreen_Update(void)
 {
-    DisplayObject *prompt = D_80184560;
+    DisplayObject *prompt = gMainMenu_pStartPrompt;
     int tinted = TitleConfig_Get()->layers[2].tint != 0xFFFFFF, prompting = prompt_showing(), result;
     u8 *color;
-    unsigned short repeat = gInput_wPad1Repeat, pressed = gInput_wPad1Pressed;
+    unsigned short repeat = gInput_awPadRepeat[0], pressed = gInput_awPadPressed[0];
     unsigned hidden;
 
     /* The pulse runs on the game's grey; the tint goes on after. */
     if (prompting && tinted) {
-        color = (u8 *)&prompt->field_0C;
+        color = (u8 *)&prompt->rgb.word;
         color[0] = color[1] = color[2] = (u8)prompt_level;
     }
     if (prompting && TitleConfig_Get()->idle_frames >= 0) prompt->field_34.h.field_36 = 0;
@@ -195,16 +183,17 @@ int TitleScreen_Update(void)
     }
     hidden = open ? TitleMenu_Before() : 0;
     if (hidden) {
-        gInput_wPad1Repeat = (u16)(repeat & ~hidden);
-        gInput_wPad1Pressed = (u16)(pressed & ~hidden);
+        gInput_awPadRepeat[0] = (u16)(repeat & ~hidden);
+        gInput_awPadPressed[0] = (u16)(pressed & ~hidden);
     }
     result = MainMenu_UpdateFrontendMenu();
     if (!open) return result;
     result = TitleMenu_After(result);
     if (result != -1) return result;
+    step_fade();
 
     if (prompt_showing() && tinted) {
-        color = (u8 *)&prompt->field_0C;
+        color = (u8 *)&prompt->rgb.word;
         prompt_level = color[2];
         paint(prompt, TitleConfig_Get()->layers[2].tint, prompt_level);
     }
@@ -213,17 +202,39 @@ int TitleScreen_Update(void)
         return -2;
     }
     if (!prompt_showing()) idle = 0;
-    shift_slides();
     TitleMenu_Place();
     tint_entries();
     show_layers();
     return result;
 }
 
-/* The background shown: the menus' while one is up, else the title's. */
+/* The background shown: the menus' while one is up, else the title's;
+ * with a "fade", the one the screen last went black to. */
 static int shown_background(void)
 {
-    return TitleMenu_Showing() >= 0;
+    return shown >= 0 ? shown : TitleMenu_Showing() >= 0;
+}
+
+/* A frame of the "fade": down to black while the background shown is not
+ * the one wanted, the switch at black, then back up. */
+static void step_fade(void)
+{
+    int target = TitleMenu_Showing() >= 0, frames = TitleConfig_Get()->fade, step;
+    if (frames <= 0 || shown < 0) {
+        shown = target;
+        fade = 0;
+        return;
+    }
+    step = (255 + frames - 1) / frames;
+    if (shown != target) {
+        fade += step;
+        if (fade >= 255) {
+            fade = 255;
+            shown = target;
+        }
+    } else if (fade > 0) {
+        fade = fade > step ? fade - step : 0;
+    }
 }
 
 static const TitleBackground *background(void)
@@ -243,8 +254,8 @@ void TitleScreen_BackgroundTint(unsigned char *r, unsigned char *g, unsigned cha
  * the mods' pictures, which are put in VRAM only while the title is up. */
 static int in_tower(void)
 {
-    extern u8 D_8009B26C;
-    return (D_8009B26C & 0x1F) == TOWER_MODE;
+    extern u8 gMain_bActiveModeState;
+    return (gMain_bActiveModeState & 0x1F) == TOWER_MODE;
 }
 
 /* The mod's picture for the background shown: the menus' own, or the
@@ -324,7 +335,7 @@ void TitleScreen_DrawImages(void *ot)
         if (!object || !TitleImages_Ready(TITLE_IMAGE_LOGO + i, &w, &h) || config->layers[i].hidden) continue;
         if (!(object->flags & DISPLAY_OBJECT_FLAG_RENDERABLE)) continue;
         /* The game's color for it: the tint, and PUSH START BUTTON's pulse. */
-        color = (const u8 *)&object->field_0C;
+        color = (const u8 *)&object->rgb.word;
         TitleImages_Draw(TITLE_IMAGE_LOGO + i, ot, 4093,
                          middles[i].x + TitleWide_X(&config->layers[i].wide, config->layers[i].x, wide()) - w / 2,
                          middles[i].y + TitleWide_Y(&config->layers[i].wide, config->layers[i].y, wide()) - h / 2,
@@ -340,7 +351,13 @@ void TitleScreen_DrawMenu(void)
  * no dark-to-light shade over it there. */
 int TitleScreen_ShowShade(void) { return !in_tower() && background()->shade; }
 long TitleScreen_BackgroundColour(void) { return background()->color; }
-int TitleScreen_Dim(int level) { return level * TitleConfig_Get()->dim / 0x80; }
+/* The menu's dimming, and the "fade"'s black with it: both a subtraction
+ * over the background, under the menus. */
+int TitleScreen_Dim(int level)
+{
+    int dim = level * TitleConfig_Get()->dim / 0x80;
+    return open && fade > dim ? fade : dim;
+}
 
 /* --- the text lines ------------------------------------------------------ */
 

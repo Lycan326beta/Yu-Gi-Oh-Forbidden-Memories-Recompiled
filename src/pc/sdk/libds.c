@@ -400,6 +400,11 @@ void StClearRing(void)
 
 void StUnSetRing(void) { st_active = 0; StClearRing(); }
 
+/* The game has set a movie's stream going and not ended it (StSetStream, StUnSetRing): the buffered frames of it are
+ * in this unit's state, but a state saved there did not resume pixel for pixel (agent-control.md), so the checkpoints
+ * of a replay wait until it is over (state.h). */
+int LibDs_MovieStreaming(void) { return st_active; }
+
 void StSetStream(u32 stream_mode, u32 start_frame, u32 end_frame, void (*first)(void), void (*second)(void))
 {
     (void)stream_mode; (void)start_frame; (void)end_frame; (void)first; (void)second;
@@ -621,7 +626,7 @@ void LibDs_State(MemoriesState *state)
 /* Bulk reads for the native extras (src/pc/mods), beside the drive model
  * rather than through it: the game's own streaming keeps its queue, its head
  * and its callbacks while a whole MODEL.MRG record is fetched in one call. */
-int Memories_DiscReadSectors(int lba, int sectors, void *out)
+static int read_sectors(int lba, int sectors, void *out, int delivered)
 {
     u8 raw[RAW_SECTOR];
     int i;
@@ -635,10 +640,13 @@ int Memories_DiscReadSectors(int lba, int sectors, void *out)
             break;
         }
         memcpy((u8 *)out + (size_t)i * 2048, raw + USER_DATA, 2048);
-        TextureDump_Delivered((u8 *)out + (size_t)i * 2048, 2048, Mods_DiscOrigin(lba + i), 0);
+        if (delivered) TextureDump_Delivered((u8 *)out + (size_t)i * 2048, 2048, Mods_DiscOrigin(lba + i), 0);
     }
     return i;
 }
+
+int Memories_DiscReadSectors(int lba, int sectors, void *out) { return read_sectors(lba, sectors, out, 1); }
+int Memories_DiscReadSectorsUntracked(int lba, int sectors, void *out) { return read_sectors(lba, sectors, out, 0); }
 
 int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
 {

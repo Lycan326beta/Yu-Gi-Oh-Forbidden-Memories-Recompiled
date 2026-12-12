@@ -37,6 +37,7 @@ static int index_reads;           /* CardArt_IndexedImage calls */
 static unsigned char disk_index;  /* what a "decoded" picture holds right now */
 
 int Memories_DiscReadSectors(int lba, int sectors, void *out) { (void)lba; (void)sectors; (void)out; return 0; }
+int Memories_DiscReadSectorsUntracked(int lba, int sectors, void *out) { return Memories_DiscReadSectors(lba, sectors, out); }
 unsigned Mods_Changes(void) { return mod_changes; }
 int Log_Wanted(LogChannel channel) { (void)channel; return 0; }
 void Log_Printf(LogChannel channel, const char *format, ...) { (void)channel; (void)format; }
@@ -44,6 +45,8 @@ void Log_Printf(LogChannel channel, const char *format, ...) { (void)channel; (v
 static uint16_t bank[SOFT_GPU_WIDTH * SOFT_GPU_HEIGHT];
 uint16_t *SoftGpu_Bank(int which) { return which == 13 ? bank : NULL; }
 const uint16_t *SoftGpu_Vram(void) { return NULL; }
+const uint16_t *SoftGpu_VramRaw(void) { return NULL; }
+void SoftGpu_Settle(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 
 int CardArt_ImageSize(const char *path, int *width, int *height)
 {
@@ -78,6 +81,11 @@ int CardLayout_StyleOf(int card_id, CardLayoutStyle *style)
     return 1;
 }
 int CardLayout_Digits(char *path, size_t size, int *w, int *h, int *step)
+{
+    (void)path; (void)size; (void)w; (void)h; (void)step;
+    return 0;
+}
+int CardLayout_StarImage(char *path, size_t size, int *w, int *h, int *step)
 {
     (void)path; (void)size; (void)w; (void)h; (void)step;
     return 0;

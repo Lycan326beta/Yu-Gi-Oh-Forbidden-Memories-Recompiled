@@ -9,26 +9,80 @@ import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.util.List;
+import java.util.Locale;
 
-/* The crash report the player shares (src/pc/platform/android_report.c),
- * handed to the app they pick in the system's share sheet: read only, one
- * file at a time, and only to an app the share's Intent grants it to
- * (android:exported="false", android:grantUriPermissions="true" in
- * tools/pc/package_android.py's manifest). The files are the ones
- * android_report.c writes into the cache folder's shared/; a name with a
- * slash or starting with a dot is refused, so nothing else is reached. One
- * of the port's own Java classes (src/pc/platform/android/*.java, compiled
- * with SDL's by package_android.py); the game's activity is SDL's
+/* The files the player shares from the game, handed to the app they pick in
+ * the system's share sheet: read only, one file at a time, and only to an app
+ * the share's Intent grants it to (android:exported="false",
+ * android:grantUriPermissions="true" in tools/pc/package_android.py's
+ * manifest). Three roots, by the URI's path:
+ *
+ *   /<name>                    the crash report (src/pc/platform/android_report.c),
+ *                              a copy it writes into the cache folder's shared/;
+ *   /replays/<name>            a replay (notes/replays.md, "Android"): the
+ *   /replays/received/<name>   replays/ of the app's external files folder and
+ *                              the copies it took in there, served where they
+ *                              are (no copy is made), names ending in
+ *                              .yfmreplay only;
+ *   /exports/<name>            the saves transfer's exported file
+ *                              (src/pc/saves/save_transfer.h): exports/ of
+ *                              that folder, names ending in .yfmsaves only.
+ *                              Never backups/ or imports/, which hold the
+ *                              player's earlier progress and a file taken in,
+ *                              not something to send on.
+ *
+ * Any other path is refused, and so is a name that is empty, has a slash or a
+ * backslash, holds "..", or starts with a dot, so nothing else is reached.
+ * One of the port's own Java classes (src/pc/platform/android/*.java,
+ * compiled with SDL's by package_android.py); the game's activity is SDL's
  * SDLActivity. */
 public class ReportProvider extends ContentProvider {
     public static final String AUTHORITY = "org.yfmredecomp.game.reports";
+    static final String REPLAY = ".yfmreplay";
+    static final String SAVES = ".yfmsaves";
+
+    /** A name served: one plain name, nothing that climbs or hides. */
+    static boolean plainName(String name) {
+        return name != null && !name.isEmpty() && !name.startsWith(".") && !name.contains("/")
+                && !name.contains("\\") && !name.contains("..") && name.indexOf('\0') < 0;
+    }
+
+    /** Whether `uri` is under the replays root (its type is a zip's). */
+    private static boolean replay(Uri uri) {
+        List<String> parts = uri.getPathSegments();
+        return parts != null && parts.size() > 1 && "replays".equals(parts.get(0));
+    }
+
+    /** Whether `uri` is under the saves exports root (a zip too). */
+    private static boolean saves(Uri uri) {
+        List<String> parts = uri.getPathSegments();
+        return parts != null && parts.size() == 2 && "exports".equals(parts.get(0));
+    }
 
     private File file(Uri uri) throws FileNotFoundException {
-        String name = uri.getLastPathSegment();
-        if (name == null || name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\")) {
-            throw new FileNotFoundException(String.valueOf(uri));
+        List<String> parts = uri.getPathSegments();
+        File folder = null;
+        String name = null;
+        if (parts != null && parts.size() == 1) {
+            name = parts.get(0);
+            folder = new File(getContext().getCacheDir(), "shared");
+        } else if (parts != null && parts.size() >= 2 && "replays".equals(parts.get(0))
+                && (parts.size() == 2 || (parts.size() == 3 && "received".equals(parts.get(1))))) {
+            File files = getContext().getExternalFilesDir(null);
+            name = parts.get(parts.size() - 1);
+            if (files != null && name != null && name.toLowerCase(Locale.ROOT).endsWith(REPLAY)) {
+                folder = new File(files, "replays");
+                if (parts.size() == 3) folder = new File(folder, "received");
+            }
+        } else if (saves(uri)) {
+            File files = getContext().getExternalFilesDir(null);
+            name = parts.get(1);
+            if (files != null && name != null && name.toLowerCase(Locale.ROOT).endsWith(SAVES))
+                folder = new File(files, "exports");
         }
-        File file = new File(new File(getContext().getCacheDir(), "shared"), name);
+        if (folder == null || !plainName(name)) throw new FileNotFoundException(String.valueOf(uri));
+        File file = new File(folder, name);
         if (!file.isFile()) throw new FileNotFoundException(String.valueOf(uri));
         return file;
     }
@@ -40,7 +94,7 @@ public class ReportProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return "text/plain";
+        return replay(uri) || saves(uri) ? "application/zip" : "text/plain";
     }
 
     @Override

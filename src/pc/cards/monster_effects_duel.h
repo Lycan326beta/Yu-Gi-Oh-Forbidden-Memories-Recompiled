@@ -79,14 +79,14 @@ typedef struct {
      * have: new fields go at the end only. */
     unsigned char battle_abort; /* bit mask: an attack trap removed battle participant(s) */
     short trap_battle_record[2]; /* attacker and defender while a trap resolves */
-    /* API 19: attack counts for conditions */
+    /* API 34: attack counts for conditions */
     unsigned char attacked_summon[MONSTER_RECORDS];
     unsigned char attacked_turn[MONSTER_RECORDS];
     unsigned char attacked_duel[MONSTER_RECORDS];
-    /* API 19: piercing damage applied flag and damage value for current combat exchange */
+    /* API 34: piercing damage applied flag and damage value for current combat exchange */
     unsigned char piercing_applied;
-    short piercing_damage;
-    /* API 19: duel attack counts per card ID across all copies in a player's deck summoned to field */
+    unsigned short piercing_damage;
+    /* API 34: duel attack counts per card ID across all copies in a player's deck summoned to field */
     short duel_attack_card[MONSTER_DUEL_ATTACKS_MAX];
     unsigned char duel_attack_side[MONSTER_DUEL_ATTACKS_MAX];
     unsigned char duel_attack_count[MONSTER_DUEL_ATTACKS_MAX];
@@ -108,7 +108,7 @@ void MonsterEffects_TrackBattleParticipants(int attacker, int defender);
 int MonsterEffects_BattleAbortMask(void);
 /* Explicit field removal, distinct from lifting a record for battle. */
 void MonsterEffects_Removed(int record);
-/* Placement committed a card to `record` (func_8001B170, the ritual):
+/* Placement committed a card to `record` (DuelScene_UpdateCardMove, the ritual):
  * `equip` when it put a field monster back on its zone (an equip, or a
  * fusion onto it). */
 void MonsterEffects_Placed(int record, int equip);
@@ -138,6 +138,20 @@ int MonsterEffects_HasPiercingDamage(int attacker_record, int defender_record);
 int MonsterEffects_ConditionsMet(int record, const MonsterEffectEx *effect_ex);
 /* How many times a card has been attacked in the current duel on the given side. */
 int MonsterEffects_DuelCardAttacks(int side, int card_id);
+
+/* For the CPU, which chooses its attacks before any battle begins (a
+ * "combat" boost exists only in its battle, so Duel_CalcCardStats has it
+ * only then). MonsterEffects_AiStats: `stats` (Duel_CalcCardStats's word
+ * for the monster `record`) with the monster's own "combat" boosts, those
+ * any battle of its gives it: the AI snapshot's (Ai_ExportSideSnapshot.c).
+ * MonsterEffects_AiBattleEdge: for the AI snapshot's slots, what that
+ * battle adds past the snapshot to the attacker's ATK less the target's
+ * ATK, or its DEF when `against_defense`: each one's "battle" boosts on the
+ * other, and a "for_each" counting the other face up: the attack searches
+ * add it to their difference. Both are 0 when no monster declares one, as
+ * with the disc's cards. */
+int MonsterEffects_AiStats(const void *record, int stats);
+int MonsterEffects_AiBattleEdge(int attacker_slot, int target_slot, int against_defense);
 
 #endif
 

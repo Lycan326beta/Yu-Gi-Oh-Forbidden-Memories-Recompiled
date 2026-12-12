@@ -47,6 +47,8 @@
 #include "platform.h"
 #include "paths.h"
 #include "game_files.h"
+#include "mods_window.h"
+#include "pc/saves/save_transfer.h"
 #include "pc/guest/image.h"
 #include <SDL3/SDL.h>
 #include <android/log.h>
@@ -73,6 +75,8 @@
 #include <unistd.h>
 #include <jni.h>
 #include "pc/guest/state.h"
+#include "pc/debug/recorder.h"
+#include "pc/debug/replay_list.h"
 #include "pc/mods/hd_pack.h"
 #include "pc/mods/import.h"
 #include "pc/mods/mods.h"
@@ -206,6 +210,40 @@ static void SDLCALL picked(void *userdata, const char *const *files, int filter)
 static int java_failed(JNIEnv *env);
 static int java_ok(JNIEnv *env, const void *value);
 static int start_app_activity(const char *name, int pid, const char *id, int flags);
+
+/* platform.h. SystemBars.clear posts the change to the UI thread itself, so
+ * this thread only finds the class (through the activity's class loader, as
+ * MessageBox) and calls it. A failure leaves the bars as they were. */
+void Android_ClearSystemBars(void)
+{
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    jclass activity_class = NULL, loader_class = NULL, found = NULL;
+    jmethodID get_loader = NULL, load = NULL, method = NULL;
+    jobject loader = NULL;
+    jstring name = NULL;
+    if (!activity) return;
+    if ((*env)->PushLocalFrame(env, 16) < 0) {
+        java_failed(env);
+        (*env)->DeleteLocalRef(env, activity);
+        return;
+    }
+#define CHECKED(value) java_ok(env, (const void *)(value))
+    if (CHECKED(activity_class = (*env)->GetObjectClass(env, activity)) &&
+        CHECKED(get_loader = (*env)->GetMethodID(env, activity_class, "getClassLoader", "()Ljava/lang/ClassLoader;")) &&
+        CHECKED(loader = (*env)->CallObjectMethod(env, activity, get_loader)) &&
+        CHECKED(loader_class = (*env)->GetObjectClass(env, loader)) &&
+        CHECKED(load = (*env)->GetMethodID(env, loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")) &&
+        CHECKED(name = (*env)->NewStringUTF(env, "org.yfmredecomp.game.SystemBars")) &&
+        CHECKED(found = (jclass)(*env)->CallObjectMethod(env, loader, load, name)) &&
+        CHECKED(method = (*env)->GetStaticMethodID(env, found, "clear", "(Landroid/app/Activity;)V"))) {
+        (*env)->CallStaticVoidMethod(env, found, method, activity);
+        java_failed(env);
+    }
+#undef CHECKED
+    (*env)->PopLocalFrame(env, NULL);
+    (*env)->DeleteLocalRef(env, activity);
+}
 
 #define DISC_TITLE "Yu-Gi-Oh! Forbidden Memories"
 
@@ -710,6 +748,11 @@ int Platform_SelectDisc(char *path, size_t size, char *why, size_t why_size)
 static Picked mod_pick;
 static int mod_picking;
 
+/* A .zip the player opened with the game (OpenWith.java: "Open with" or
+ * Share in another app) is the picker's answer before the picker is asked:
+ * Platform_TakeOpenedMod keeps its URI here for the next Platform_PickModZip. */
+static char opened_uri[2048];
+
 int Platform_PickModZip(char *why, size_t why_size)
 {
     /* Any document, as for the disc: a .zip's type is not the same with
@@ -721,6 +764,13 @@ int Platform_PickModZip(char *why, size_t why_size)
     if (mod_picking) return 0;
     memset(&mod_pick, 0, sizeof(mod_pick));
     mod_picking = 1;
+    if (opened_uri[0]) {
+        snprintf(mod_pick.uri, sizeof(mod_pick.uri), "%s", opened_uri);
+        opened_uri[0] = '\0';
+        mod_pick.result = 1;
+        SDL_SetAtomicInt(&mod_pick.done, 1);
+        return 0;
+    }
     if (test && *test) {
         snprintf(mod_pick.uri, sizeof(mod_pick.uri), "%s", test);
         mod_pick.result = 1;
@@ -729,6 +779,57 @@ int Platform_PickModZip(char *why, size_t why_size)
     }
     SDL_ShowOpenFileDialog(picked, &mod_pick, NULL, filters, 1, NULL, false);
     return 0;
+}
+
+static int opened_record(char *path, size_t size)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    return internal && *internal && snprintf(path, size, "%s/open-with.txt", internal) < (int)size;
+}
+
+int Platform_OpenedModWaiting(void)
+{
+    char record[1100];
+    struct stat seen;
+    return opened_record(record, sizeof(record)) && !stat(record, &seen);
+}
+
+int Platform_TakeOpenedMod(char *why, size_t why_size)
+{
+    char record[1100], taken[1110], *text;
+    int what;
+    opened_uri[0] = '\0';
+    if (!opened_record(record, sizeof(record)) || snprintf(taken, sizeof(taken), "%s.taken", record) >= (int)sizeof(taken)) {
+        snprintf(why, why_size, "Could not find the file that was opened with the game.");
+        return 0;
+    }
+    /* renamed before it is read, so that a record OpenWith writes while it
+     * is read is a new one, not removed with this one */
+    if (rename(record, taken)) {
+        snprintf(why, why_size, "Could not find the file that was opened with the game.");
+        return 0;
+    }
+    what = take_pick(taken, NULL, &text);
+    if (what == PICK_CHOSEN && strncmp(text, "content://", 10)) {
+        snprintf(why, why_size, "The game cannot read that file; open it from a file manager or the Downloads app.");
+    } else if (what == PICK_CHOSEN && strlen(text) < sizeof(opened_uri)) {
+        snprintf(opened_uri, sizeof(opened_uri), "%s", text);
+        free(text);
+        fprintf(stderr, "memories-pc: opened with the game: a URI of %u characters\n", (unsigned)strlen(opened_uri));
+        return 1;
+    } else if (what == PICK_CHOSEN)
+        snprintf(why, why_size, "The address of that file is too long to open.");
+    else if (what == PICK_NONE)
+        snprintf(why, why_size, "That file was opened too long ago. Open it with the game again.");
+    else
+        snprintf(why, why_size, "%s", text ? text : "That file could not be opened.");
+    free(text);
+    return 0;
+}
+
+void Platform_DropOpenedMod(void)
+{
+    opened_uri[0] = '\0';
 }
 
 int Platform_PickedModZip(char *why, size_t why_size)
@@ -740,51 +841,94 @@ int Platform_PickedModZip(char *why, size_t why_size)
         return -2;
     }
     if (!mod_pick.result) return -1;
-    fprintf(stderr, "memories-pc: mod chosen: %s\n", mod_pick.uri);
+    fprintf(stderr, "memories-pc: mod chosen: a URI of %u characters\n", (unsigned)strlen(mod_pick.uri));
     return 1;
 }
 
-int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size)
+/* A document copied, as Import mod... and a replay taken in do it: `uri` (a
+ * content:// URI or a path) into `path`, in `folder`; never on the game's
+ * thread, since the copy of a big document takes minutes. The document is
+ * opened through SDL, which attaches the thread to Java itself
+ * (SDL_IOFromFile -> Android_JNI_GetEnv, detached when the thread ends), so
+ * no call here needs the game thread's JNIEnv. It must start as a .zip does
+ * and hold at most `most` bytes (`too_big` says so); `what` and `where` name
+ * the copy and the folder in the reasons ("the .zip", "the mods folder").
+ * *done grows by the bytes copied and *total_size is the provider's size
+ * when it gives one (atomics, for the caller's progress), and a nonzero
+ * *cancel stops it. `buffer` (`buffer_size` bytes) is the caller's own: two
+ * copies may run at once. 1, or 0 with why and the copy removed. */
+static int fetch_document(const char *uri, const char *path, const char *folder, unsigned long long most,
+                          const char *too_big, const char *what, const char *where, unsigned char *buffer,
+                          size_t buffer_size, char *why, size_t why_size, unsigned *done, unsigned *total_size,
+                          const int *cancel)
 {
-    static unsigned char buffer[1 << 16];
-    char folder[1024];
     SDL_IOStream *stream;
     FILE *out;
     Sint64 total = 0;
     size_t got;
     int ok = 1;
-    if (Mods_InstallDirectory(folder, sizeof(folder)) ||
-        snprintf(path, size, "%s/.incoming.zip", folder) >= (int)size) {
-        snprintf(why, why_size, "Could not make the mods folder.");
+    /* A provider's SecurityException (a read right lost with a restart, or
+     * refused by the sender) is not caught by SDL and stays pending. */
+    stream = SDL_IOFromFile(uri, "rb");
+    if (java_failed((JNIEnv *)SDL_GetAndroidJNIEnv())) {
+        if (stream)
+            SDL_CloseIO(stream);
+        snprintf(why, why_size, "Could not read that file: the game may not open it any more.");
         return 0;
     }
-    Mods_ImportCleanup(folder); /* what an import cut short left */
-    if (!(stream = SDL_IOFromFile(mod_pick.uri, "rb"))) {
+    if (!stream) {
         snprintf(why, why_size, "Could not read that file: %s", SDL_GetError());
         return 0;
     }
+    {
+        /* The copy first needs room of its own (the import checks for the
+         * unpacked mods later); a size the provider does not give is -1. */
+        Sint64 known = SDL_GetIOSize(stream);
+        struct statvfs space;
+        if (known > 0 && (unsigned long long)known > most) {
+            snprintf(why, why_size, "%s", too_big);
+            SDL_CloseIO(stream);
+            return 0;
+        }
+        if (known > 0)
+            __atomic_store_n(total_size, (unsigned)known, __ATOMIC_RELEASE);
+        if (known > 0 && !statvfs(folder, &space) &&
+            (Sint64)space.f_bavail * (Sint64)space.f_frsize < known + (16 << 20)) {
+            snprintf(why, why_size, "There is not enough free space to copy %s: it needs %lld MB, and %lld MB "
+                     "are free.", what, (long long)(known >> 20) + 1,
+                     (long long)((Sint64)space.f_bavail * (Sint64)space.f_frsize >> 20));
+            SDL_CloseIO(stream);
+            return 0;
+        }
+    }
     if (!(out = fopen(path, "wb"))) {
-        snprintf(why, why_size, "Could not write in the mods folder: %s.", strerror(errno));
+        snprintf(why, why_size, "Could not write in %s: %s.", where, strerror(errno));
         SDL_CloseIO(stream);
         return 0;
     }
-    while ((got = SDL_ReadIO(stream, buffer, sizeof(buffer))) > 0) {
+    while ((got = SDL_ReadIO(stream, buffer, buffer_size)) > 0) {
+        if (__atomic_load_n(cancel, __ATOMIC_ACQUIRE)) {
+            snprintf(why, why_size, "Cancelled.");
+            ok = 0;
+            break;
+        }
         if (!total && (got < 4 || memcmp(buffer, "PK", 2) || (buffer[2] != 3 && buffer[2] != 5))) {
             snprintf(why, why_size, "That file is not a .zip.");
             ok = 0;
             break;
         }
         total += (Sint64)got;
-        if (total > (1 << 30)) {
-            snprintf(why, why_size, "That file is too large for a mod (more than 1 GB).");
+        if ((unsigned long long)total > most) {
+            snprintf(why, why_size, "%s", too_big);
             ok = 0;
             break;
         }
         if (fwrite(buffer, 1, got, out) != got) {
-            snprintf(why, why_size, "Could not copy the .zip into the mods folder: %s.", strerror(errno));
+            snprintf(why, why_size, "Could not copy %s into %s: %s.", what, where, strerror(errno));
             ok = 0;
             break;
         }
+        __atomic_add_fetch(done, (unsigned)got, __ATOMIC_RELEASE);
     }
     if (ok && SDL_GetIOStatus(stream) == SDL_IO_STATUS_ERROR) {
         snprintf(why, why_size, "Could not read that file: %s", SDL_GetError());
@@ -796,15 +940,579 @@ int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size)
     }
     SDL_CloseIO(stream);
     if (fclose(out) && ok) {
-        snprintf(why, why_size, "Could not copy the .zip into the mods folder: %s.", strerror(errno));
+        snprintf(why, why_size, "Could not copy %s into %s: %s.", what, where, strerror(errno));
         ok = 0;
     }
     if (!ok) {
         remove(path);
         return 0;
     }
-    fprintf(stderr, "memories-pc: mod .zip copied to %s (%lld bytes)\n", path, (long long)total);
+    fprintf(stderr, "memories-pc: %s copied to %s (%lld bytes)\n", what, path, (long long)total);
     return 1;
+}
+
+/* On the import's thread (import_job.h), never the game's. */
+int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size, unsigned *done, unsigned *total_size,
+                         const int *cancel)
+{
+    static unsigned char buffer[1 << 16];
+    char folder[1024], too_big[80];
+    if (Mods_InstallDirectory(folder, sizeof(folder)) ||
+        snprintf(path, size, "%s/.incoming.zip", folder) >= (int)size) {
+        snprintf(why, why_size, "Could not make the mods folder.");
+        return 0;
+    }
+    Mods_ImportCleanup(folder); /* what an import cut short left */
+    snprintf(too_big, sizeof(too_big), "That file is too large for a mod (more than %lu MB).",
+             (unsigned long)(MODS_IMPORT_ZIP_BYTES >> 20) + 1);
+    return fetch_document(mod_pick.uri, path, folder, MODS_IMPORT_ZIP_BYTES, too_big, "the .zip", "the mods folder",
+                          buffer, sizeof(buffer), why, why_size, done, total_size, cancel);
+}
+
+/* --- a replay taken in (File > Play replay..., Open with, the Mods import) --- */
+
+/* notes/replays.md, "Android": a replay from outside the app is copied into replays/received/ (replay_list.h), as a
+ * mod's .zip is copied into the mods folder, and then asked about as one chosen on the desktop is (menu.c). The copy
+ * runs on a thread of its own; the game's thread starts it and takes its end (Platform_ChosenReplay). */
+static Picked replay_pick;
+static int replay_picking;
+static struct {
+    SDL_AtomicInt state; /* RECEIVE_*: the thread publishes its end last */
+    SDL_Thread *thread;
+    char source[2048];   /* a content:// URI, or a file's path */
+    int remove_source;   /* the Mods import's copy, removed once in */
+    char path[1100], partial[1100];
+    char why[400];
+    unsigned done, total; /* atomics: the bytes so far and in all */
+    int cancel;           /* atomic */
+} receive;
+enum { RECEIVE_IDLE, RECEIVE_COPYING, RECEIVE_COPIED, RECEIVE_FAILED };
+
+static int SDLCALL receive_thread(void *unused)
+{
+    static unsigned char buffer[1 << 16];
+    char folder[1100], too_big[96], *slash;
+    int ok;
+    (void)unused;
+    snprintf(folder, sizeof(folder), "%s", receive.path);
+    if ((slash = strrchr(folder, '/')) != NULL) *slash = '\0';
+    snprintf(too_big, sizeof(too_big), "That file is too large for a replay (more than %lu MB).",
+             (unsigned long)(REPLAY_RECEIVED_BYTES >> 20));
+    ok = fetch_document(receive.source, receive.partial, folder, REPLAY_RECEIVED_BYTES, too_big, "the replay",
+                        "the game's replays folder", buffer, sizeof(buffer), receive.why, sizeof(receive.why),
+                        &receive.done, &receive.total, &receive.cancel);
+    if (ok && rename(receive.partial, receive.path)) {
+        snprintf(receive.why, sizeof(receive.why), "Could not put the replay in the game's replays folder: %s.",
+                 strerror(errno));
+        remove(receive.partial);
+        ok = 0;
+    }
+    if (receive.remove_source && remove(receive.source))
+        fprintf(stderr, "memories-pc: replay: could not remove %s after taking it in\n", receive.source);
+    SDL_SetAtomicInt(&receive.state, ok ? RECEIVE_COPIED : RECEIVE_FAILED);
+    return 0;
+}
+
+/* The display name of a content:// document (OpenableColumns.DISPLAY_NAME), on the thread's own stack: "" when the
+ * provider gives none. */
+typedef struct {
+    const char *uri;
+    char name[256];
+} DisplayName;
+
+static void display_name_java(void *argument)
+{
+    DisplayName *call = argument;
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    jclass activity_class = NULL, uri_class = NULL, resolver_class = NULL, cursor_class = NULL, string_class = NULL;
+    jmethodID get_resolver = NULL, parse = NULL, query = NULL, first = NULL, get = NULL, close = NULL, index_of = NULL;
+    jobject resolver = NULL, uri = NULL, cursor = NULL;
+    jobjectArray columns = NULL;
+    jstring text = NULL, column = NULL, value = NULL;
+    call->name[0] = '\0';
+    if (!activity) return;
+    if ((*env)->PushLocalFrame(env, 16) < 0) {
+        java_failed(env);
+        (*env)->DeleteLocalRef(env, activity);
+        return;
+    }
+#define CHECKED(value) java_ok(env, (const void *)(value))
+    if (CHECKED(activity_class = (*env)->GetObjectClass(env, activity)) &&
+        CHECKED(get_resolver = (*env)->GetMethodID(env, activity_class, "getContentResolver",
+                                                   "()Landroid/content/ContentResolver;")) &&
+        CHECKED(resolver = (*env)->CallObjectMethod(env, activity, get_resolver)) &&
+        CHECKED(uri_class = (*env)->FindClass(env, "android/net/Uri")) &&
+        CHECKED(parse = (*env)->GetStaticMethodID(env, uri_class, "parse", "(Ljava/lang/String;)Landroid/net/Uri;")) &&
+        CHECKED(text = (*env)->NewStringUTF(env, call->uri)) &&
+        CHECKED(uri = (*env)->CallStaticObjectMethod(env, uri_class, parse, text)) &&
+        CHECKED(string_class = (*env)->FindClass(env, "java/lang/String")) &&
+        CHECKED(column = (*env)->NewStringUTF(env, "_display_name")) &&
+        CHECKED(columns = (*env)->NewObjectArray(env, 1, string_class, column)) &&
+        CHECKED(resolver_class = (*env)->GetObjectClass(env, resolver)) &&
+        CHECKED(query = (*env)->GetMethodID(env, resolver_class, "query",
+                                            "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;"
+                                            "[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;")) &&
+        CHECKED(cursor = (*env)->CallObjectMethod(env, resolver, query, uri, columns, NULL, NULL, NULL)) &&
+        CHECKED(cursor_class = (*env)->GetObjectClass(env, cursor)) &&
+        CHECKED(first = (*env)->GetMethodID(env, cursor_class, "moveToFirst", "()Z")) &&
+        CHECKED(get = (*env)->GetMethodID(env, cursor_class, "getString", "(I)Ljava/lang/String;")) &&
+        CHECKED(index_of = (*env)->GetMethodID(env, cursor_class, "getColumnIndex", "(Ljava/lang/String;)I")) &&
+        CHECKED(close = (*env)->GetMethodID(env, cursor_class, "close", "()V"))) {
+        jint at = (*env)->CallIntMethod(env, cursor, index_of, column); /* a provider may ignore the projection */
+        jboolean row = !java_failed(env) && at >= 0 && (*env)->CallBooleanMethod(env, cursor, first);
+        if (!java_failed(env) && row && CHECKED(value = (jstring)(*env)->CallObjectMethod(env, cursor, get, at))) {
+            const char *chars = (*env)->GetStringUTFChars(env, value, NULL);
+            if (chars) {
+                snprintf(call->name, sizeof(call->name), "%s", chars);
+                (*env)->ReleaseStringUTFChars(env, value, chars);
+            } else {
+                java_failed(env);
+            }
+        }
+        (*env)->CallVoidMethod(env, cursor, close);
+        java_failed(env);
+    }
+#undef CHECKED
+    (*env)->PopLocalFrame(env, NULL);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+/* Starts the copy of `source` (named `display` by its sender; NULL for none) into replays/received/: 1, or 0 with
+ * why. The game's thread. */
+static int receive_start(const char *source, const char *display, int remove_source, char *why, size_t why_size)
+{
+    if (SDL_GetAtomicInt(&receive.state) != RECEIVE_IDLE) {
+        snprintf(why, why_size, "Another replay is being copied in: wait for it, or stop it.");
+        return 0;
+    }
+    if (strlen(source) >= sizeof(receive.source) ||
+        ReplayList_ReceivedName(display, receive.path, sizeof(receive.path), receive.partial, sizeof(receive.partial))) {
+        snprintf(why, why_size, "Could not make a name for the replay in the game's replays folder.");
+        return 0;
+    }
+    snprintf(receive.source, sizeof(receive.source), "%s", source);
+    receive.remove_source = remove_source;
+    receive.why[0] = '\0';
+    __atomic_store_n(&receive.done, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&receive.total, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&receive.cancel, 0, __ATOMIC_RELEASE);
+    SDL_SetAtomicInt(&receive.state, RECEIVE_COPYING);
+    if (!(receive.thread = SDL_CreateThread(receive_thread, "replay-receive", NULL))) {
+        SDL_SetAtomicInt(&receive.state, RECEIVE_IDLE);
+        snprintf(why, why_size, "Could not start copying the replay: %s", SDL_GetError());
+        return 0;
+    }
+    fprintf(stderr, "memories-pc: replay: copying %s into %s\n", display && *display ? display : "a document",
+            receive.path);
+    return 1;
+}
+
+/* A content:// document: its name asked for, then the copy. */
+static int receive_document(const char *uri, char *why, size_t why_size)
+{
+    DisplayName call;
+    call.uri = uri;
+    Memories_OnHostStack(display_name_java, &call); /* JNI: never from the game stack */
+    return receive_start(uri, call.name, 0, why, why_size);
+}
+
+void Platform_ChooseReplay(void)
+{
+    /* Any document, as for a mod's .zip: a .yfmreplay's type is no provider's, and the file is checked by what it
+     * holds once it is copied in. */
+    static const SDL_DialogFileFilter filters[] = {{"Replay (.yfmreplay)", "*"}};
+    if (replay_picking || SDL_GetAtomicInt(&receive.state) != RECEIVE_IDLE) return;
+    memset(&replay_pick, 0, sizeof(replay_pick));
+    replay_picking = 1;
+    SDL_ShowOpenFileDialog(picked, &replay_pick, NULL, filters, 1, NULL, false);
+}
+
+int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
+{
+    int state;
+    if (replay_picking && SDL_GetAtomicInt(&replay_pick.done)) {
+        replay_picking = 0;
+        if (replay_pick.result < 0) {
+            snprintf(why, why_size, "Could not open the file picker: %s", SDL_GetError());
+            return -2;
+        }
+        if (!replay_pick.result) return -1;
+        fprintf(stderr, "memories-pc: replay chosen: a URI of %u characters\n", (unsigned)strlen(replay_pick.uri));
+        if (!receive_document(replay_pick.uri, why, why_size)) return -2;
+    }
+    state = SDL_GetAtomicInt(&receive.state);
+    if (state != RECEIVE_COPIED && state != RECEIVE_FAILED) return 0;
+    if (receive.thread) SDL_WaitThread(receive.thread, NULL); /* none for a file moved in (Platform_ReceiveReplayFile) */
+    receive.thread = NULL;
+    SDL_SetAtomicInt(&receive.state, RECEIVE_IDLE);
+    if (state == RECEIVE_FAILED) {
+        fprintf(stderr, "memories-pc: replay: not copied in: %s\n", receive.why);
+        if (!strcmp(receive.why, "Cancelled.")) return -1;
+        snprintf(why, why_size, "%s", receive.why);
+        return -2;
+    }
+    fprintf(stderr, "memories-pc: replay: copied in as %s\n", receive.path);
+    snprintf(path, size, "%s", receive.path);
+    return 1;
+}
+
+int Platform_ReplayCopying(unsigned *done, unsigned *total)
+{
+    if (SDL_GetAtomicInt(&receive.state) != RECEIVE_COPYING) return 0;
+    *done = __atomic_load_n(&receive.done, __ATOMIC_ACQUIRE);
+    *total = __atomic_load_n(&receive.total, __ATOMIC_ACQUIRE);
+    return 1;
+}
+
+void Platform_StopReplayCopy(void) { __atomic_store_n(&receive.cancel, 1, __ATOMIC_RELEASE); }
+
+int Platform_ReplayPending(void)
+{
+    return (replay_picking && SDL_GetAtomicInt(&replay_pick.done)) || SDL_GetAtomicInt(&receive.state) != RECEIVE_IDLE;
+}
+
+/* The Mods import's copy (mods/.incoming.zip, a name the next import cleans up and writes again): moved into
+ * replays/received/ here, on the game's thread, so that no later import's file is touched. Only when the two folders
+ * are on different volumes (a mods folder of the phone's storage) is it copied, from a name of its own. */
+int Platform_ReceiveReplayFile(const char *path, char *why, size_t why_size)
+{
+    char moved[1200], *slash;
+    struct stat seen;
+    if (SDL_GetAtomicInt(&receive.state) != RECEIVE_IDLE) {
+        snprintf(why, why_size, "Another replay is being copied in: wait for it, or stop it.");
+        return 0;
+    }
+    /* The mod import's own cap is far larger: a replay's is checked here, as the picker's copy checks it. */
+    if (!stat(path, &seen) && (unsigned long long)seen.st_size > REPLAY_RECEIVED_BYTES) {
+        snprintf(why, why_size, "That file is too large for a replay (more than %lu MB).",
+                 (unsigned long)(REPLAY_RECEIVED_BYTES >> 20));
+        remove(path);
+        return 0;
+    }
+    if (ReplayList_ReceivedName(NULL, receive.path, sizeof(receive.path), receive.partial, sizeof(receive.partial))) {
+        snprintf(why, why_size, "Could not make a name for the replay in the game's replays folder.");
+        return 0;
+    }
+    if (!rename(path, receive.path)) {
+        fprintf(stderr, "memories-pc: replay: the Mods import's .zip moved to %s\n", receive.path);
+        receive.thread = NULL;
+        SDL_SetAtomicInt(&receive.state, RECEIVE_COPIED); /* taken by Platform_ChosenReplay */
+        return 1;
+    }
+    snprintf(moved, sizeof(moved), "%s", path);
+    if ((slash = strrchr(moved, '/')) == NULL ||
+        snprintf(slash + 1, sizeof(moved) - (size_t)(slash + 1 - moved), ".replay-handover") >=
+            (int)(sizeof(moved) - (size_t)(slash + 1 - moved)) ||
+        rename(path, moved)) {
+        snprintf(why, why_size, "Could not take the replay out of the mods folder: %s.", strerror(errno));
+        remove(path);
+        return 0;
+    }
+    return receive_start(moved, NULL, 1, why, why_size);
+}
+
+/* --- File > Import saves... (platform.h) --- */
+
+/* The picked document is copied to imports/incoming.yfmsaves on a thread, as a replay is (a provider may fetch it
+ * from the network): the state is published last. */
+static Picked saves_pick;
+static struct {
+    SDL_AtomicInt state;   /* RECEIVE_* */
+    SDL_Thread *thread;
+    char path[1200], why[400];
+    unsigned done, total;
+} saves_copy;
+
+static int SDLCALL saves_copy_thread(void *unused)
+{
+    static unsigned char buffer[1 << 16];
+    static const int cancel;
+    char folder[1024];
+    int ok = 0;
+    (void)unused;
+    if (Paths_User(folder, sizeof(folder), "imports") || Paths_MakeDirs(folder))
+        snprintf(saves_copy.why, sizeof(saves_copy.why), "Could not make the imports folder.");
+    else {
+        snprintf(saves_copy.path, sizeof(saves_copy.path), "%s/incoming.yfmsaves", folder);
+        ok = fetch_document(saves_pick.uri, saves_copy.path, folder, SAVE_TRANSFER_BYTES,
+                            "That file is too large to be a saves file.", "the saves file", "the imports folder", buffer,
+                            sizeof(buffer), saves_copy.why, sizeof(saves_copy.why), &saves_copy.done, &saves_copy.total,
+                            &cancel);
+    }
+    SDL_SetAtomicInt(&saves_copy.state, ok ? RECEIVE_COPIED : RECEIVE_FAILED);
+    return 0;
+}
+
+static int saves_picking;
+void Platform_ChooseSavesImport(void)
+{
+    /* Any document, as for a replay: what it holds is checked (save_transfer.h). */
+    static const SDL_DialogFileFilter filters[] = {{"Saves (.yfmsaves)", "*"}};
+    if (saves_picking || SDL_GetAtomicInt(&saves_copy.state) != RECEIVE_IDLE) return;
+    saves_pick.result = 0;
+    SDL_SetAtomicInt(&saves_pick.done, 0);
+    saves_picking = 1;
+    SDL_ShowOpenFileDialog(picked, &saves_pick, NULL, filters, 1, NULL, false);
+}
+
+int Platform_ChosenSavesImport(char *path, size_t size, char *why, size_t why_size)
+{
+    int state;
+    if (saves_picking && SDL_GetAtomicInt(&saves_pick.done)) {
+        saves_picking = 0;
+        if (saves_pick.result < 0) {
+            snprintf(why, why_size, "Could not open the file picker: %s", SDL_GetError());
+            return -2;
+        }
+        if (!saves_pick.result) return -1;
+        saves_copy.why[0] = '\0';
+        SDL_SetAtomicInt(&saves_copy.state, RECEIVE_COPYING);
+        if (!(saves_copy.thread = SDL_CreateThread(saves_copy_thread, "saves-copy", NULL))) {
+            SDL_SetAtomicInt(&saves_copy.state, RECEIVE_IDLE);
+            snprintf(why, why_size, "Could not copy that file: %s", SDL_GetError());
+            return -2;
+        }
+    }
+    state = SDL_GetAtomicInt(&saves_copy.state);
+    if (state != RECEIVE_COPIED && state != RECEIVE_FAILED) return 0;
+    SDL_WaitThread(saves_copy.thread, NULL);
+    SDL_SetAtomicInt(&saves_copy.state, RECEIVE_IDLE);
+    snprintf(why, why_size, "%s", saves_copy.why);
+    snprintf(path, size, "%s", saves_copy.path);
+    return state == RECEIVE_COPIED ? 1 : -2;
+}
+
+/* open-replay.txt (OpenWith.java): a .yfmreplay opened with the game, by its document's name. */
+static int opened_replay_record(char *path, size_t size)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    return internal && *internal && snprintf(path, size, "%s/open-replay.txt", internal) < (int)size;
+}
+
+int Platform_OpenedReplayWaiting(void)
+{
+    char record[1100];
+    struct stat seen;
+    return opened_replay_record(record, sizeof(record)) && !stat(record, &seen);
+}
+
+int Platform_TakeOpenedReplay(char *why, size_t why_size)
+{
+    char record[1100], taken[1110], *text;
+    int what, ok = 0;
+    if (!opened_replay_record(record, sizeof(record)) ||
+        snprintf(taken, sizeof(taken), "%s.taken", record) >= (int)sizeof(taken) || rename(record, taken)) {
+        snprintf(why, why_size, "Could not find the file that was opened with the game.");
+        return 0;
+    }
+    what = take_pick(taken, NULL, &text);
+    if (what == PICK_CHOSEN && strncmp(text, "content://", 10))
+        snprintf(why, why_size, "The game cannot read that file; open it from a file manager or the Downloads app.");
+    else if (what == PICK_CHOSEN && strlen(text) >= sizeof(receive.source))
+        snprintf(why, why_size, "The address of that file is too long to open.");
+    else if (what == PICK_CHOSEN)
+        ok = receive_document(text, why, why_size);
+    else if (what == PICK_NONE)
+        snprintf(why, why_size, "That file was opened too long ago. Open it with the game again.");
+    else
+        snprintf(why, why_size, "%s", text ? text : "That file could not be opened.");
+    if (ok) fprintf(stderr, "memories-pc: replay opened with the game: a URI of %u characters\n", (unsigned)strlen(text));
+    free(text);
+    return ok;
+}
+
+/* --- a mods folder of the phone's storage (the Mods panel's Mods folder...) --- */
+
+/* ModsFolderPicker.java and ModsFolderAccess.java ask the system and write
+ * the answer to mods-folder.txt in the internal files folder (ModsFolderBase,
+ * read with take_pick as DiscPicker's is): the folder's path, then whether
+ * the game may read it ("All files access"). Both are asynchronous: the panel
+ * asks for the answer once per pump (mods_window.c, ModsWindow_SetFolderPicker
+ * and ModsWindow_SetFolderAccess). */
+static char folder_request[32];
+static int folder_asking;
+
+static int folder_record(char *path, size_t size)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    return internal && *internal && snprintf(path, size, "%s/mods-folder.txt", internal) < (int)size;
+}
+
+/* Starts activity `name` for a new request: any earlier answer is stale. */
+static int folder_start(const char *name, char *why, size_t why_size)
+{
+    char record[1024];
+    static int serial;
+    if (!folder_record(record, sizeof(record))) {
+        snprintf(why, why_size, "Android gave the app no internal folder.");
+        return -1;
+    }
+    remove(record);
+    snprintf(folder_request, sizeof(folder_request), "mf%d", ++serial);
+    /* a task of its own, any earlier one of it cleared: NEW_TASK | CLEAR_TASK */
+    if (!start_app_activity(name, 0, folder_request, 0x10000000 | 0x00008000)) {
+        snprintf(why, why_size, "The system would not open its screen for that.");
+        return -1;
+    }
+    folder_asking = 1;
+    return 0;
+}
+
+/* The answer: PICK_NONE while there is none, else the kind (PICK_*). A chosen
+ * folder's path goes whole into `path` (when there is one; the other kinds' text
+ * is the reason, in `why`): one that does not fit is no answer, as a cut path
+ * is another folder. */
+static int folder_answer(char *path, size_t size, char *why, size_t why_size)
+{
+    char record[1024], *taken = NULL;
+    int what;
+    if (!folder_asking || !folder_record(record, sizeof(record))) return PICK_NONE;
+    what = take_pick(record, folder_request, &taken);
+    if (what == PICK_NONE) return PICK_NONE;
+    folder_asking = 0;
+    why[0] = '\0';
+    if (what == PICK_CHOSEN && path) {
+        if (strlen(taken ? taken : "") >= size) {
+            snprintf(why, why_size, "That folder's path is too long for the game to keep.");
+            what = PICK_FAILED;
+        } else {
+            snprintf(path, size, "%s", taken ? taken : "");
+        }
+    } else {
+        snprintf(why, why_size, "%s", taken ? taken : "");
+    }
+    free(taken);
+    return what;
+}
+
+/* At the start, before the mods are scanned (menu.c): the folder the player
+ * chose in the picker when the system ended the last process while it was in
+ * front, so that nobody was there to read the answer. Taken as take_pick takes
+ * the disc's: a fresh one only. Only a folder is taken (1, its path); what the
+ * access page left, a refusal or a cancel is dropped. */
+int Platform_TakePendingModsFolder(char *path, size_t size)
+{
+    char record[1024], *taken = NULL;
+    int what, found = 0;
+    if (folder_asking || !folder_record(record, sizeof(record))) return 0; /* a pick of this process is its own */
+    what = take_pick(record, NULL, &taken);
+    if (what == PICK_CHOSEN && taken && taken[0] == '/' && strlen(taken) < size) {
+        snprintf(path, size, "%s", taken);
+        found = 1;
+    }
+    if (what != PICK_NONE)
+        fprintf(stderr, "memories-pc: an answer about the mods folder from before this start: %s\n",
+                found ? path : "dropped");
+    free(taken);
+    return found;
+}
+
+int Platform_PickModsFolder(char *why, size_t why_size)
+{
+    const char *test = getenv("MEMORIES_PICK_FOLDER");
+    if (test && *test) { /* scripted runs: this folder, without the picker */
+        folder_asking = 2;
+        return 0;
+    }
+    return folder_start("org.yfmredecomp.game.ModsFolderPicker", why, why_size);
+}
+
+int Platform_PickedModsFolder(char *path, size_t size, char *why, size_t why_size)
+{
+    int what;
+    if (folder_asking == 2) {
+        folder_asking = 0;
+        snprintf(path, size, "%s", getenv("MEMORIES_PICK_FOLDER"));
+        return 1;
+    }
+    what = folder_answer(path, size, why, why_size);
+    if (what == PICK_NONE) return 0;
+    if (what == PICK_CHOSEN) return 1;
+    if (what == PICK_CANCELLED) return -1;
+    if (!*why) snprintf(why, why_size, "The folder picker failed.");
+    return -2;
+}
+
+/* A question of ModsFolderAccess (`method`: "has" or "canAsk", both taking the
+ * Context and answering a boolean), through JNI (the host stack: callers are
+ * the panel's handlers, which run in the pump). What cannot be found out is
+ * answered yes: it is not asked about. */
+typedef struct {
+    const char *method;
+    int result;
+} FolderQuery;
+
+static void folder_ask_java(void *argument)
+{
+    FolderQuery *query = argument;
+    int *result = &query->result;
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    jclass activity_class = NULL, loader_class = NULL, found = NULL;
+    jmethodID get_loader = NULL, load = NULL, method = NULL;
+    jobject loader = NULL;
+    jstring name = NULL;
+    *result = 1; /* what cannot be found out is not asked about */
+    if (!activity) return;
+    if ((*env)->PushLocalFrame(env, 16) < 0) {
+        java_failed(env);
+        (*env)->DeleteLocalRef(env, activity);
+        return;
+    }
+#define CHECKED(value) java_ok(env, (const void *)(value))
+    if (CHECKED(activity_class = (*env)->GetObjectClass(env, activity)) &&
+        CHECKED(get_loader = (*env)->GetMethodID(env, activity_class, "getClassLoader", "()Ljava/lang/ClassLoader;")) &&
+        CHECKED(loader = (*env)->CallObjectMethod(env, activity, get_loader)) &&
+        CHECKED(loader_class = (*env)->GetObjectClass(env, loader)) &&
+        CHECKED(load = (*env)->GetMethodID(env, loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")) &&
+        CHECKED(name = (*env)->NewStringUTF(env, "org.yfmredecomp.game.ModsFolderAccess")) &&
+        CHECKED(found = (jclass)(*env)->CallObjectMethod(env, loader, load, name)) &&
+        CHECKED(method = (*env)->GetStaticMethodID(env, found, query->method, "(Landroid/content/Context;)Z"))) {
+        jboolean has = (*env)->CallStaticBooleanMethod(env, found, method, activity);
+        if (!java_failed(env)) *result = has ? 1 : 0;
+    }
+#undef CHECKED
+    (*env)->PopLocalFrame(env, NULL);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+static int folder_query(const char *method)
+{
+    FolderQuery query = {method, 1};
+    if (getenv("MEMORIES_PICK_FOLDER")) return 1; /* scripted runs */
+    Memories_OnHostStack(folder_ask_java, &query);
+    return query.result;
+}
+
+int Platform_ModsFolderAccess(void)
+{
+    return folder_query("has");
+}
+
+int Platform_ModsFolderCanAsk(void)
+{
+    return folder_query("canAsk");
+}
+
+const char *Platform_ModsFolderRight(void)
+{
+    return SDL_GetAndroidSDKVersion() >= 30 ? "All files access" : "Storage";
+}
+
+int Platform_AskModsFolderAccess(char *why, size_t why_size)
+{
+    return folder_start("org.yfmredecomp.game.ModsFolderAccess", why, why_size);
+}
+
+int Platform_AskedModsFolderAccess(char *why, size_t why_size)
+{
+    int what = folder_answer(NULL, 0, why, why_size);
+    if (what == PICK_NONE) return 0;
+    if (what == PICK_CHOSEN) return 1;
+    if (what == PICK_CANCELLED) return -1;
+    if (!*why) snprintf(why, why_size, "Android would not show its page for that.");
+    return -2;
 }
 
 #ifndef __LP64__
@@ -1048,6 +1756,8 @@ static void restart_on_host(void *result)
 int Platform_RestartGame(void)
 {
     int result = 0;
+    Recorder_BeforeRestart(); /* the activity ends this process, atexit never runs: the recording's E line and its file */
+    ModsWindow_StopJobs(); /* the activity ends this process: atexit never runs */
     Memories_OnHostStack(restart_on_host, &result); /* JNI: never from the game stack */
     return result;
 }
@@ -1608,7 +2318,8 @@ void __wrap_exit(int status)
  * image without. */
 static void read_environment(const char *folder)
 {
-    char path[1024], line[1024];
+    static char line[16384]; /* a MEMORIES_INPUT of a whole session (a duel and its battle) is a few thousand characters */
+    char path[1024];
     FILE *file;
     snprintf(path, sizeof(path), "%s/environment.txt", folder);
     if (!(file = fopen(path, "r"))) return;

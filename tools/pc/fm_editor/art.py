@@ -1,7 +1,7 @@
 """Card art: the pictures the disc holds for each card, and a mod's own.
 
 A card's art record is seven sectors of WA_MRG.MRG from sector 722
-(func_800289BC; src/pc/cards/art.h has the layout): the 102x96 picture at
+(CardPreview_HandleResourceTransfer; src/pc/cards/art.h has the layout): the 102x96 picture at
 one byte a pixel through its 256-entry palette (+0x2640), the 96x14 name
 plate at four bits a pixel (+0x2840, inks 0 clear, 1 darkest to 7
 faintest, drawn subtractively over the card's gold), and the thumbnail
@@ -18,7 +18,7 @@ A mod replaces them two ways, and the editor uses one per card:
 * a card the mod adds (a copy) has the disc offsets of its base, so a pack
   cannot tell them apart: its picture and thumbnail are the entry's "art"
   and "thumbnail" PNGs (cards.c), made into 102x96 and 40x32 at 255 and 63
-  colors when the game starts; one bigger than that is also drawn at its
+  colors when the card is first seen; one bigger than that is also drawn at its
   own resolution at Internal 2x and 4x, as a pack's is.
 * the name plate of any card: the entry's "title" PNG (a retail card gets a
   "replace" entry for it).

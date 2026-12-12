@@ -37,10 +37,45 @@ static void commands(void)
     CHECK(parse("pad 2 0xffff", &c) == 0 && c.pad == 1 && c.bits == 0xffff);
     CHECK(parse("pad 3 0", &c) == -1 && parse("pad 0 0", &c) == -1);
     CHECK(parse("pad 1 10000", &c) == -1 && parse("pad 1 xyz", &c) == -1 && parse("pad 1", &c) == -1);
+    CHECK(parse("pointer 160 120", &c) == 0 && c.kind == CONTROL_POINTER && !c.pointer_off &&
+          c.pointer_x == 160 && c.pointer_y == 120 && c.pointer_buttons == 0);
+    CHECK(parse("pointer -53 239 5", &c) == 0 && c.pointer_x == -53 && c.pointer_y == 239 && c.pointer_buttons == 5);
+    CHECK(parse("pointer 0 0 0x1\r", &c) == 0 && c.pointer_buttons == 1);
+    CHECK(parse("pointer off", &c) == 0 && c.kind == CONTROL_POINTER && c.pointer_off);
+    CHECK(parse("pointer off now", &c) == -1 && parse("pointer", &c) == -1 && parse("pointer 1", &c) == -1);
+    CHECK(parse("pointer 1 x", &c) == -1 && parse("pointer 1.5 2", &c) == -1 && parse("pointer - 2", &c) == -1);
+    CHECK(parse("pointer 1 2 8", &c) == -1 && parse("pointer 1 2 zz", &c) == -1 && parse("pointer 1 2 1 1", &c) == -1);
+    CHECK(parse("pointer 100001 0", &c) == -1);
+    CHECK(parse("wheel 3", &c) == 0 && c.kind == CONTROL_WHEEL && c.pointer_x == 3);
+    CHECK(parse("key 13", &c) == 0 && c.kind == CONTROL_KEY && c.pointer_x == 13);
+    CHECK(parse("key 65", &c) == 0 && c.kind == CONTROL_KEY && c.pointer_x == 65);
+    CHECK(parse("key 9", &c) != 0 && parse("key 200", &c) != 0 && parse("key", &c) != 0);
+    CHECK(parse("wheel -2", &c) == 0 && c.pointer_x == -2);
+    CHECK(parse("wheel", &c) == -1 && parse("wheel x", &c) == -1 && parse("wheel 1 2", &c) == -1);
     CHECK(parse("shot D:/some dir/a b.png ", &c) == 0 && c.kind == CONTROL_SHOT && !strcmp(c.path, "D:/some dir/a b.png"));
     CHECK(parse("save /tmp/x.state", &c) == 0 && c.kind == CONTROL_SAVE && !strcmp(c.path, "/tmp/x.state"));
     CHECK(parse("load x.state\r", &c) == 0 && c.kind == CONTROL_LOAD && !strcmp(c.path, "x.state"));
     CHECK(parse("load   ", &c) == -1 && strstr(error, "usage: load"));
+    CHECK(parse("savemem 0", &c) == 0 && c.kind == CONTROL_SAVEMEM && c.count == 0);
+    CHECK(parse("loadmem 7\r", &c) == 0 && c.kind == CONTROL_LOADMEM && c.count == 7);
+    CHECK(parse("savemem   3  ", &c) == 0 && c.kind == CONTROL_SAVEMEM && c.count == 3);
+    CHECK(parse("savemem 8", &c) == -1 && strstr(error, "usage: savemem SLOT") && strstr(error, "0 to 7"));
+    CHECK(parse("loadmem", &c) == -1 && strstr(error, "usage: loadmem"));
+    CHECK(parse("loadmem x", &c) == -1 && parse("loadmem -1", &c) == -1 && parse("savemem 1 2", &c) == -1);
+    CHECK(parse("savemem 4294967297", &c) == -1 && parse("savemem 1.5", &c) == -1);
+    CHECK(parse("savemem 0x2", &c) == 0 && c.count == 2); /* decimal numbers may be given as 0x too */
+    CHECK(parse("checkpoints", &c) == 0 && c.kind == CONTROL_CHECKPOINTS && parse("checkpoints\r", &c) == 0);
+    CHECK(parse("checkpoints 1", &c) == -1 && strstr(error, "usage: checkpoints"));
+    CHECK(parse("seek 1200", &c) == 0 && c.kind == CONTROL_SEEK && c.count == 1200 && parse("seek 0\r", &c) == 0 && c.count == 0);
+    CHECK(parse("seek", &c) == -1 && strstr(error, "usage: seek F"));
+    CHECK(parse("seek x", &c) == -1 && parse("seek -1", &c) == -1 && parse("seek 1 2", &c) == -1);
+    CHECK(parse("record D:/a b/r.yfmreplay", &c) == 0 && c.kind == CONTROL_RECORD && !strcmp(c.path, "D:/a b/r.yfmreplay"));
+    CHECK(parse("record stop", &c) == 0 && c.kind == CONTROL_RECORD && !c.path);
+    CHECK(parse("record", &c) == -1 && strstr(error, "usage: record"));
+    CHECK(parse("record_boot D:/a b/r.yfmreplay", &c) == 0 && c.kind == CONTROL_RECORD_BOOT &&
+          !strcmp(c.path, "D:/a b/r.yfmreplay"));
+    CHECK(parse("record_boot", &c) == -1 && strstr(error, "usage: record_boot"));
+    CHECK(parse("record_boot stop", &c) == 0 && !strcmp(c.path, "stop")); /* a file named stop: not a command */
     CHECK(parse("hash", &c) == 0 && c.kind == CONTROL_HASH);
     CHECK(parse("info", &c) == 0 && c.kind == CONTROL_INFO);
     CHECK(parse("quit", &c) == 0 && c.kind == CONTROL_QUIT);
@@ -53,7 +88,7 @@ static void commands(void)
           c.length == 4 && data[0] == 0xe8 && data[1] == 0x03 && data[2] == 0 && data[3] == 0);
     CHECK(parse("peek @gGraphics_sViewportX 2", &c) == 0 && c.kind == CONTROL_PEEK && c.length == 2 &&
           !strcmp(c.symbol, "gGraphics_sViewportX") && c.offset == 0);
-    CHECK(parse("peek @D_8009B066+1a 4", &c) == 0 && !strcmp(c.symbol, "D_8009B066") && c.offset == 0x1a);
+    CHECK(parse("peek @gMovie_bInputSlot+1a 4", &c) == 0 && !strcmp(c.symbol, "gMovie_bInputSlot") && c.offset == 0x1a);
     CHECK(parse("peek @name#2+0x10 1", &c) == 0 && !strcmp(c.symbol, "name#2") && c.offset == 0x10);
     CHECK(parse("peek 801D0200 80", &c) == 0 && c.symbol == NULL && c.offset == 0);
     CHECK(parse("poke @gGraphics_sViewportX+0 2800", &c) == 0 && c.kind == CONTROL_POKE && c.length == 2 &&

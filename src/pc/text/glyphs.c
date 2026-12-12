@@ -23,7 +23,7 @@
 #define ADDED_MAX 672                /* small cells in one page: 32 x 21 of 8x12 */
 /* The 8x8 font (the results' headings): its pictures at (704, 0), a glyph's
  * cell at u (index & 15) * 8 + 0x80, v (index >> 4) * 8 of that page, the
- * index being bits 20-27 of the glyph's word (func_80035E20). */
+ * index being bits 20-27 of the glyph's word (TextBox_DrawEntries). */
 #define TINY_PAGE 0xB
 #define TINY_COLON 0xBC              /* the index ':' stands in with: the 8x8 font's '·' */
 
@@ -288,7 +288,7 @@ typedef struct {
     unsigned char pixels[16][16];   /* 4-bit indices into the text palettes */
 } Cell;
 
-/* Where the retail font has a glyph in its page, as func_80035E20 finds it:
+/* Where the retail font has a glyph in its page, as TextBox_DrawEntries finds it:
  * letters and digits by their Shift-JIS, punctuation by its list. */
 static int retail_cell(unsigned sjis, int large, int *u, int *v)
 {
@@ -326,7 +326,7 @@ static int tiny_index(int code)
 
 static void read_cell(int font_page, char letter, int size, Cell *cell)
 {
-    const uint16_t *vram = SoftGpu_Vram();
+    const uint16_t *vram = SoftGpu_VramRaw();
     int u, v, x, y, large = size == FONT_LARGE;
     memset(cell, 0, sizeof(*cell));
     cell->width = large ? 16 : 8;
@@ -341,6 +341,7 @@ static void read_cell(int font_page, char letter, int size, Cell *cell)
     } else if (!retail_cell(character_sjis((unsigned char)letter), large, &u, &v)) {
         return;
     }
+    SoftGpu_Settle(page_x(font_page) + u / 4, page_y(font_page) + v, (u % 4 + cell->width + 3) / 4, cell->height);
     for (y = 0; y < cell->height; y++) {
         for (x = 0; x < cell->width; x++) {
             int tu = u + x;
@@ -884,8 +885,11 @@ static void store(uint16_t *bank, int n, int size, const Cell *cell)
  * VRAM-shaped and a primitive sampling it takes its palette from it too. */
 static void copy_palettes(uint16_t *bank)
 {
-    const uint16_t *vram = SoftGpu_Vram();
+    const uint16_t *vram = SoftGpu_VramRaw();
     int y;
+    SoftGpu_Settle(640, 0xE8, 16, 0xFF - 0xE8 + 1);
+    SoftGpu_Settle(544, 0xFF, 16, 1);
+    SoftGpu_Settle(656, 0xFA, 256, 1);
     for (y = 0xE8; y <= 0xFF; y++) {
         memcpy(&bank[y * SOFT_GPU_WIDTH + 640], &vram[y * SOFT_GPU_WIDTH + 640], 16 * sizeof(uint16_t));
     }

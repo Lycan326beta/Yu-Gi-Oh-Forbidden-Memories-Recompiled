@@ -16,12 +16,44 @@
  *                       game's small data is not its retail address
  *     save PATH         a save state
  *     load PATH         resume a save state
+ *     savemem SLOT      a save state into memory slot SLOT (0 to 7, decimal), where
+ *                       the pages it shares with the one saved before are kept
+ *                       once (state_pages.h): the reply tells its size
+ *     loadmem SLOT      resume the state in memory slot SLOT, as load does
  *     info              frame, VBlank, mode, build id
+ *     checkpoints       a player's replay in play: how many checkpoints are kept (replay_seek.h), the bytes of
+ *                       their pages, and the newest one's frame and VBlank
+ *     seek F            a player's replay in play jumps to frame F (decimal) of its own numbering, the H lines'
+ *                       (recorder.h, Recorder_Seek): "ok frame F vblank V" once it is there, F and V the frame
+ *                       and VBlank it landed on in that numbering (the first point at or after F), not the
+ *                       process's counts that step and info give
  *     jump TARGET [OPPONENT [DECK]]
  *                       another screen through the debug menu (title_jump.h):
  *                       title, debug, duel, free_duel, build_deck, library,
  *                       password, map, credits, options; a duel against
  *                       OPPONENT (decimal) with DECK ("723-762", "1,2,3")
+ *     pointer X Y [BTN] put the mouse at picture coordinates X, Y (decimal,
+ *                       may be negative; the game's 320x240, widescreen
+ *                       reaches x -53 to 372) holding BTN (hex: 1 left,
+ *                       2 right, 4 middle) from now on, for host->pointer
+ *     pointer off       the real mouse again
+ *     wheel N           turn the mouse wheel N notches (decimal, signed:
+ *                       positive away from the player), once, for
+ *                       host->wheel
+ *     key N             type a key for host->text_key, once: N a decimal ASCII code
+ *                       (32 to 126), 8 backspace, 13 enter or 27 escape
+ *     record PATH       record a replay from here (recorder.h): its start state
+ *                       is taken and loaded, and the "ok" comes at the next point
+ *     record stop       end the recording
+ *     record_boot PATH  restart the game and record a replay from its first
+ *                       frame (recorder.h): PATH a .yfmreplay with no start
+ *                       state; the "ok" comes before the restart, and no
+ *                       client follows the new game (its MEMORIES_CONTROL is
+ *                       dropped), which runs on as the environment it was
+ *                       started with says. A restart that fails leaves the
+ *                       client's connection closed after the "ok" (a
+ *                       restart that works closes it too): a game that
+ *                       answers a new connection did not restart
  *     quit              end the game
  *
  * Numbers that are hex may carry a 0x; decimal ones may be given as 0x...
@@ -31,6 +63,7 @@
 
 #define CONTROL_LINE_MAX 65536u   /* the longest command, its newline excluded */
 #define CONTROL_DATA_MAX 16384u   /* the most bytes one peek or poke moves */
+#define CONTROL_MEMORY_SLOTS 8u   /* the states savemem and loadmem keep */
 
 typedef enum {
     CONTROL_STEP,
@@ -43,22 +76,34 @@ typedef enum {
     CONTROL_LOAD,
     CONTROL_INFO,
     CONTROL_JUMP,
-    CONTROL_QUIT
+    CONTROL_QUIT,
+    CONTROL_POINTER,
+    CONTROL_WHEEL,
+    CONTROL_KEY,
+    CONTROL_RECORD,
+    CONTROL_RECORD_BOOT,
+    CONTROL_SAVEMEM,
+    CONTROL_LOADMEM,
+    CONTROL_CHECKPOINTS,
+    CONTROL_SEEK
 } ControlKind;
 
 typedef struct {
     ControlKind kind;
-    uint32_t count;   /* step: VBlanks */
+    uint32_t count;   /* step: VBlanks; savemem, loadmem: the slot; seek: the frame */
     int pad;          /* pad: 0 for pad 1, 1 for pad 2 */
     uint16_t bits;    /* pad */
     uint32_t address; /* peek, poke: as given (normalised by ControlProtocol_GuestRange) */
     uint32_t length;  /* peek: bytes asked for; poke: bytes decoded into the caller's buffer */
-    const char *path; /* shot, save, load: inside the parsed line; jump: the target */
+    const char *path; /* shot, save, load, record, record_boot: inside the parsed line (record stop: NULL); jump: the target */
     int opponent;     /* jump */
     const char *deck; /* jump: NULL when not given */
     /* After v0.3.0's fields (tools/pc/mod_compat.txt): */
     const char *symbol; /* peek, poke: the variable's name when ADDR was @NAME (inside the line); else NULL */
     uint32_t offset;  /* peek, poke: the +OFF after @NAME */
+    int pointer_x, pointer_y;     /* pointer */
+    unsigned pointer_buttons;     /* pointer: 1 left, 2 right, 4 middle */
+    int pointer_off;              /* pointer: `pointer off` */
 } ControlCommand;
 
 /* Parse one line (without its newline; a trailing '\r' is ignored). `data`

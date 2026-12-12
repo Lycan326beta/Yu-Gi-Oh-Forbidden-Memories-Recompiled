@@ -4,7 +4,7 @@
  * Scenario 1 (2D & 3D): CPU Piercing vs Player Immune DEF:
  *   - AI Hard Mode chooses to attack Player's immune DEF wall for piercing damage.
  *   - 2D (PHASE_BATTLE): Piercing LP damage is inflicted; defender is preserved on field.
- *   - 3D (PHASE_RESUME): Piercing LP damage is inflicted; defender is spared from D_8009B208.
+ *   - 3D (PHASE_RESUME): Piercing LP damage is inflicted; defender is spared from gDuel_bBattleRemovalSlot0.
  *
  * Scenario 2 (2D & 3D): CPU Multi-Attack Focus vs 2-Hit Shield:
  *   - AI Hard Mode identifies 2-hit shield (destroyed_after_2_attacks) and coordinates 2 attacks.
@@ -36,8 +36,13 @@
 
 #include "game/display_object.h"
 #include "game/duel_card.h"
-#include "game/duel_effect_request.h"
-#include "game/duel_side_state.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/ai.h"
+#include "game/display_object_system.h"
+#include "game/display_object_work_slots.h"
+#include "game/duel_grid.h"
+#include "game/duel_scene.h"
+#include "game/file_staging_buffer.h"
 #include "pc/cards/monster_effects.h"
 #include "pc/cards/monster_effects_duel.h"
 #include "types.h"
@@ -47,27 +52,27 @@
 
 /* --- Game State Globals --- */
 u16 gDuel_wSceneStateFlags = 0;
-DuelSideState D_800E9FF0[DUEL_SIDE_COUNT];
-DuelSideState *D_8009B1C8 = &D_800E9FF0[0];
-u8 D_800907D8[40] = {0};
-u8 *D_8009B22C = 0;
-u8 D_8009B1D5 = 0;
-u8 D_8009B174 = 0;
-u8 D_8009B1B8 = 0;
-u16 D_8009B162 = 0;
-s8 D_8009B1B0[2] = {0, 0};
-s8 D_8009B208 = -1;
-s8 D_8009B209 = -1;
-u8 D_8009B229 = 0; /* 3D presentation flag */
-s16 D_8009B22A = 0;
-u16 D_8009B178[2] = {0, 0};
-u16 D_8009B1A4[2] = {0, 0};
-s8 D_8009B1B9 = 0;
-u8 *D_8009B17C = 0;
+DuelSideState gDuel_aSideStates[DUEL_SIDE_COUNT];
+DuelSideState *gDuel_pActiveSideState = &gDuel_aSideStates[0];
+DuelFieldGrid gDuel_abFieldGridCardRecordIndices;
+u8 *gDuel_pActiveFieldGrid = 0;
+u8 gDuel_bActiveSide = 0;
+u8 gDuel_bSceneSubStep = 0;
+u8 gDuel_bSelectedTrapSlot = 0;
+u16 gDuel_wDisplayTransitionFlags = 0;
+s8 gDuel_abBattleOutcome[2] = {0, 0};
+s8 gDuel_bBattleRemovalSlot0 = -1;
+s8 gDuel_bBattleRemovalSlot1 = -1;
+u8 gDuel_bAnimatedBattleRequested = 0; /* 3D presentation flag */
+s16 gDuel_wSelectedTrapCardId = 0;
+u16 gDuel_awSavedRecordFlags[2] = {0, 0};
+u16 gDuel_awBattleDamage[2] = {0, 0};
+s8 gDuel_bPresentationCursor = 0;
+DuelEffectRequest *gDuelEffect_pTrackedRequest = 0;
 u8 D_800E9F64[256];
-void *D_800E9EF0[4] = {0};
-u8 D_800EAE88[16] = {0};
-DuelCardRecord D_801A7AD8[30];
+DisplayObjectWorkSlots gDisplayObject_apWorkSlots;
+AiSelection gAi_Selection;
+DuelCardRecord gDuel_aCardRecords[30];
 s32 gDuel_adwCardStats[1024];
 u8 gDuel_bEffectState = 0;
 u16 gDuel_wCardEffectFlags = 0;
@@ -80,12 +85,13 @@ AiActiveCard gDuel_aActiveCards[112];
 s32 gAiScript_aMemory[20];
 AiOpponentData gDuel_aOpponentData[40];
 s8 gDuel_bOpponentID = 8;
-s8 D_8009B360[DUEL_SIDE_COUNT] = {-1, 8};
-u8 D_801A8000[6144], D_801A9800[6144], D_800907CC[10];
+s8 gDuel_bSide0ControllerSelector[DUEL_SIDE_COUNT] = {-1, 8};
+FileStagingBuffer gFile_StagingBuffer;
+u8 gAiScript_abFieldScript[6144], gDuel_abHandCardRecordIndices[10];
 DuelDeckCardRecord gDuel_aDeckCardRecords[80];
-DuelHandSlot D_800EA030[5];
+DuelHandSlot gDuelHand_aSlots[5];
 s8 gDuel_aTerrainBoost[20][6];
-static DuelCardDisplayObject s_objects[10];
+static DisplayObject s_objects[10];
 static int s_removed_records[30];
 static int s_removed_count = 0;
 
@@ -138,6 +144,7 @@ int Cards_Type(int card) { (void)card; return 0; }
 int Cards_Attribute(int card) { (void)card; return 0; }
 int Cards_Level(int card) { (void)card; return 1; }
 int Tables_StatCapEither(void) { return 9999; }
+int Tables_StatCap(int defense) { (void)defense; return 9999; }
 int Mods_Dispatch(int hook, void *data) { (void)hook; (void)data; return 0; }
 
 DuelEffectRequest *DuelEffect_CreateRequest(int id)
@@ -154,13 +161,13 @@ void Fields_Activate(int field) { (void)field; }
 void SD_SEPlayFull(u32 sound) { (void)sound; }
 void DuelEffect_StartRetailCardEffect(int card, int param) { (void)card; (void)param; }
 
-void DuelCard_RemoveFromField(const DuelCardRecord *card)
+void DuelCard_RemoveFromField(DuelCardRecord *card)
 {
     if (!card) return;
-    int idx = (int)(card - D_801A7AD8);
+    int idx = (int)(card - gDuel_aCardRecords);
     if (idx >= 0 && idx < 30) {
         s_removed_records[s_removed_count++] = idx;
-        D_801A7AD8[idx].flags &= ~DUEL_CARD_FLAG_OCCUPIED;
+        gDuel_aCardRecords[idx].status.f.flags &= ~DUEL_CARD_FLAG_OCCUPIED;
     }
 }
 
@@ -179,31 +186,31 @@ int Mods_DamageLife(int side, int life, int damage, int kind)
     (void)kind;
     int remaining = life - damage;
     if (remaining < 0) remaining = 0;
-    D_800E9FF0[side].life_points.signed_value = (short)remaining;
+    gDuel_aSideStates[side].life_points.signed_value = (short)remaining;
     return remaining;
 }
 
 s32 Duel_CalcBattleAttack(DuelCardRecord *attacker, DuelCardRecord *defender)
 {
     (void)defender;
-    int rec = (int)(attacker - D_801A7AD8);
+    int rec = (int)(attacker - gDuel_aCardRecords);
     return gDuel_adwCardStats[rec] & 0xFFFF;
 }
 
 s32 Duel_CalcCardStats(DuelCardRecord *card)
 {
-    int rec = (int)(card - D_801A7AD8);
+    int rec = (int)(card - gDuel_aCardRecords);
     int atk = gDuel_adwCardStats[rec] & 0xFFFF;
     int def = (gDuel_adwCardStats[rec] >> 16) & 0xFFFF;
     return (s32)((unsigned int)atk | ((unsigned int)def << 16));
 }
 
-int func_8001EFD4(DisplayObject *attacker, DisplayObject *defender)
+int Duel_CompareBattleStrength(DisplayObject *attacker, DisplayObject *defender)
 {
-    int att_rec = attacker->field_6A;
-    int def_rec = defender->field_6A;
+    int att_rec = attacker->kind_index.card_record_index;
+    int def_rec = defender->kind_index.card_record_index;
     int att_atk = gDuel_adwCardStats[att_rec] & 0xFFFF;
-    int def_val = (D_801A7AD8[def_rec].flags & DUEL_CARD_FLAG_DEFENSE_POSITION)
+    int def_val = (gDuel_aCardRecords[def_rec].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION)
                       ? ((gDuel_adwCardStats[def_rec] >> 16) & 0xFFFF)
                       : (gDuel_adwCardStats[def_rec] & 0xFFFF);
     return att_atk - def_val;
@@ -220,30 +227,30 @@ s32 Duel_CalcGuardianStarMatchup(s32 attacker, s32 defender) { (void)attacker; (
 s32 Duel_CheckFusion(s32 a, s32 b) { (void)a; (void)b; return 0; }
 s32 Duel_CheckEquip(s32 a, s32 b) { (void)a; (void)b; return 0; }
 s32 Duel_CheckRitual(DuelRitualResult *out, s32 id) { (void)out; (void)id; return 0; }
-void func_80028220(void) { }
+void Ai_RefreshBoardSnapshot(void) { }
 void AiScript_Init(u8 *script) { memset(&gAiScript_State, 0, sizeof(gAiScript_State)); gAiScript_State.script_base = script; }
 s32 AiScript_Run(void) { return 1; }
-s32 Ai_GetHandSize(void) { return 5; }
-void func_8001BAF0(void) { }
+s32 Ai_GetHandSearchCount(void) { return 5; }
+void Duel_ApplyAiHandSelection(void) { }
 void AiScript_FindStrongest(void) { }
 void AiScript_FindWeakest(void) { }
 void AiScript_FindCard(void) { }
 void AiScript_MatchType(void) { }
 void AiScript_FindDefenseStopper(void) { }
 
-u8 *Duel_SetupCardRecord(s32 index, s32 deck)
+DuelCardRecord *Duel_SetupCardRecord(s32 index, s32 deck)
 {
-    D_801A7AD8[index].card_id = gDuel_aDeckCardRecords[deck].id;
+    gDuel_aCardRecords[index].card_id = gDuel_aDeckCardRecords[deck].id;
     return 0;
 }
 
-DuelCardDisplayObject *func_80018004(DuelCardRecord *record, s32 x, s32 y)
+DisplayObject *Duel_CreateHandCardDisplayObject(DuelCardRecord *record, s32 x, s32 y)
 {
     (void)record; (void)x; (void)y;
     return &s_objects[0];
 }
 
-void DisplayObject_ReleaseIfPresent(void *p) { (void)p; }
+void DisplayObject_ReleaseIfPresent(DisplayObject *p) { (void)p; }
 
 static int host_setting(const MemoriesModHost *h, const char *key, int fallback)
 {
@@ -270,26 +277,26 @@ static void clear_all(void)
     memset(s_card_effects_ex, 0, sizeof(s_card_effects_ex));
     memset(s_card_effect_counts, 0, sizeof(s_card_effect_counts));
     memset(&gMonsterEffects, 0, sizeof(gMonsterEffects));
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    memset(gDuel_aCardRecords, 0, sizeof(gDuel_aCardRecords));
     memset(gDuel_aActiveCards, 0, sizeof(gDuel_aActiveCards));
-    memset(D_800E9FF0, 0, sizeof(D_800E9FF0));
+    memset(gDuel_aSideStates, 0, sizeof(gDuel_aSideStates));
     memset(s_removed_records, 0, sizeof(s_removed_records));
     s_removed_count = 0;
 
     for (int i = 0; i < DUEL_SIDE_COUNT; i++) {
-        D_800E9FF0[i].life_points.signed_value = 8000;
-        D_800E9FF0[i].max_life_points = 8000;
+        gDuel_aSideStates[i].life_points.signed_value = 8000;
+        gDuel_aSideStates[i].max_life_points = 8000;
     }
-    D_8009B1D5 = 0;
-    D_8009B174 = 0;
-    D_8009B1B0[0] = D_8009B1B0[1] = 0;
-    D_8009B208 = D_8009B209 = -1;
-    D_8009B229 = 0;
-    D_8009B178[0] = D_8009B178[1] = 0;
-    D_8009B1A4[0] = D_8009B1A4[1] = 0;
+    gDuel_bActiveSide = 0;
+    gDuel_bSceneSubStep = 0;
+    gDuel_abBattleOutcome[0] = gDuel_abBattleOutcome[1] = 0;
+    gDuel_bBattleRemovalSlot0 = gDuel_bBattleRemovalSlot1 = -1;
+    gDuel_bAnimatedBattleRequested = 0;
+    gDuel_awSavedRecordFlags[0] = gDuel_awSavedRecordFlags[1] = 0;
+    gDuel_awBattleDamage[0] = gDuel_awBattleDamage[1] = 0;
     gDuel_wSceneStateFlags = 0;
     gMonsterEffects.ready = 1;
-    initialize(D_801A8000);
+    initialize((u8 *)&gFile_StagingBuffer);
 }
 
 static void register_effect(int card_id, int action, int battle_mod, int battle_reset)
@@ -315,8 +322,8 @@ static DisplayObject s_disp_obj_def = {0};
 static void place_monster(int side, int zone, int card_id, int atk, int def, int is_def_pos)
 {
     int rec = (side == 0) ? (5 + zone) : (20 + zone);
-    D_801A7AD8[rec].card_id = (short)card_id;
-    D_801A7AD8[rec].flags = DUEL_CARD_FLAG_OCCUPIED | (is_def_pos ? DUEL_CARD_FLAG_DEFENSE_POSITION : 0);
+    gDuel_aCardRecords[rec].card_id = (short)card_id;
+    gDuel_aCardRecords[rec].status.f.flags = DUEL_CARD_FLAG_OCCUPIED | (is_def_pos ? DUEL_CARD_FLAG_DEFENSE_POSITION : 0);
     gDuel_adwCardStats[rec] = (atk & 0xFFFF) | ((def & 0xFFFF) << 16);
 
     gMonsterEffects.card[rec] = (short)card_id;
@@ -340,12 +347,12 @@ static void execute_combat(int attacker_rec, int defender_rec, int is_3d)
 {
     int att_side = (attacker_rec >= 20) ? 1 : 0;
     int def_side = att_side ^ 1;
-    D_8009B1D5 = (u8)att_side;
+    gDuel_bActiveSide = (u8)att_side;
 
-    D_800E9EF0[0] = &s_disp_obj_att;
-    D_800E9EF0[1] = &s_disp_obj_def;
-    s_disp_obj_att.field_6A = (s8)attacker_rec;
-    s_disp_obj_def.field_6A = (s8)defender_rec;
+    gDisplayObject_apWorkSlots.slots[0] = &s_disp_obj_att;
+    gDisplayObject_apWorkSlots.slots[1] = &s_disp_obj_def;
+    s_disp_obj_att.kind_index.card_record_index = (s8)attacker_rec;
+    s_disp_obj_def.kind_index.card_record_index = (s8)defender_rec;
 
     gMonsterEffects.trap_battle_record[0] = (s8)attacker_rec;
     gMonsterEffects.trap_battle_record[1] = (s8)defender_rec;
@@ -353,46 +360,46 @@ static void execute_combat(int attacker_rec, int defender_rec, int is_3d)
     MonsterEffects_TrackBattleParticipants(attacker_rec, defender_rec);
     MonsterEffects_Battle();
 
-    int is_def = (D_801A7AD8[defender_rec].flags & DUEL_CARD_FLAG_DEFENSE_POSITION) != 0;
-    D_8009B178[0] = 0;
-    D_8009B178[1] = is_def ? 0x800 : 0;
+    int is_def = (gDuel_aCardRecords[defender_rec].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION) != 0;
+    gDuel_awSavedRecordFlags[0] = 0;
+    gDuel_awSavedRecordFlags[1] = is_def ? 0x800 : 0;
 
     int att_atk = gDuel_adwCardStats[attacker_rec] & 0xFFFF;
     int def_stat = is_def ? ((gDuel_adwCardStats[defender_rec] >> 16) & 0xFFFF)
                           : (gDuel_adwCardStats[defender_rec] & 0xFFFF);
     int diff = att_atk - def_stat;
 
-    D_8009B229 = (u8)is_3d;
-    D_8009B1B0[0] = 0;
-    D_8009B1B0[1] = 0;
-    D_8009B208 = -1;
-    D_8009B209 = -1;
+    gDuel_bAnimatedBattleRequested = (u8)is_3d;
+    gDuel_abBattleOutcome[0] = 0;
+    gDuel_abBattleOutcome[1] = 0;
+    gDuel_bBattleRemovalSlot0 = -1;
+    gDuel_bBattleRemovalSlot1 = -1;
 
     /* Step 3: Base retail damage and defeat markings */
     if (diff > 0) {
         if (!is_def) {
-            Mods_DamageLife(def_side, D_800E9FF0[def_side].life_points.signed_value, diff, 0);
+            Mods_DamageLife(def_side, gDuel_aSideStates[def_side].life_points.signed_value, diff, 0);
         }
-        D_8009B1B0[1] = -1; /* Defender marked destroyed */
-        D_8009B208 = (s8)defender_rec;
+        gDuel_abBattleOutcome[1] = -1; /* Defender marked destroyed */
+        gDuel_bBattleRemovalSlot0 = (s8)defender_rec;
     } else if (diff < 0) {
-        Mods_DamageLife(att_side, D_800E9FF0[att_side].life_points.signed_value, -diff, 0);
+        Mods_DamageLife(att_side, gDuel_aSideStates[att_side].life_points.signed_value, -diff, 0);
         if (!is_def) {
-            D_8009B1B0[0] = -1; /* Attacker marked destroyed */
-            D_8009B208 = (s8)attacker_rec;
+            gDuel_abBattleOutcome[0] = -1; /* Attacker marked destroyed */
+            gDuel_bBattleRemovalSlot0 = (s8)attacker_rec;
         }
     } else {
         if (!is_def) {
-            D_8009B1B0[0] = -1;
-            D_8009B1B0[1] = -1;
-            D_8009B208 = (s8)attacker_rec;
-            D_8009B209 = (s8)defender_rec;
+            gDuel_abBattleOutcome[0] = -1;
+            gDuel_abBattleOutcome[1] = -1;
+            gDuel_bBattleRemovalSlot0 = (s8)attacker_rec;
+            gDuel_bBattleRemovalSlot1 = (s8)defender_rec;
         }
     }
 
     /* Step 4: Run MonsterEffects_Update() in PHASE_BATTLE */
     gDuel_wSceneStateFlags = 9; /* PHASE_BATTLE */
-    D_8009B174 = 4;
+    gDuel_bSceneSubStep = 4;
     MonsterEffects_Update();
 
     if (is_3d) {
@@ -400,22 +407,22 @@ static void execute_combat(int attacker_rec, int defender_rec, int is_3d)
         gDuel_wSceneStateFlags = 11; /* PHASE_RESUME */
         MonsterEffects_Update();
 
-        /* DuelScene_UpdateResume removes cards if D_8009B208/D_8009B209 remain >= 0 */
-        if (D_8009B208 >= 0 && is_monster_zone(D_8009B208)) {
-            DuelCard_RemoveFromField(&D_801A7AD8[D_8009B208]);
+        /* DuelScene_UpdateResume removes cards if gDuel_bBattleRemovalSlot0/gDuel_bBattleRemovalSlot1 remain >= 0 */
+        if (gDuel_bBattleRemovalSlot0 >= 0 && is_monster_zone(gDuel_bBattleRemovalSlot0)) {
+            DuelCard_RemoveFromField(&gDuel_aCardRecords[gDuel_bBattleRemovalSlot0]);
         }
-        if (D_8009B209 >= 0 && is_monster_zone(D_8009B209)) {
-            DuelCard_RemoveFromField(&D_801A7AD8[D_8009B209]);
+        if (gDuel_bBattleRemovalSlot1 >= 0 && is_monster_zone(gDuel_bBattleRemovalSlot1)) {
+            DuelCard_RemoveFromField(&gDuel_aCardRecords[gDuel_bBattleRemovalSlot1]);
         }
     } else {
-        /* In 2D presentation, DuelScene_UpdateBattle removes cards marked -1 in D_8009B1B0 */
-        if (D_8009B1B0[0] == -1) DuelCard_RemoveFromField(&D_801A7AD8[attacker_rec]);
-        if (D_8009B1B0[1] == -1) DuelCard_RemoveFromField(&D_801A7AD8[defender_rec]);
+        /* In 2D presentation, DuelScene_UpdateBattle removes cards marked -1 in gDuel_abBattleOutcome */
+        if (gDuel_abBattleOutcome[0] == -1) DuelCard_RemoveFromField(&gDuel_aCardRecords[attacker_rec]);
+        if (gDuel_abBattleOutcome[1] == -1) DuelCard_RemoveFromField(&gDuel_aCardRecords[defender_rec]);
     }
 
     /* Back to field phase */
     gDuel_wSceneStateFlags = 5;
-    D_8009B174 = 0;
+    gDuel_bSceneSubStep = 0;
     MonsterEffects_Update();
 }
 
@@ -436,7 +443,7 @@ static void run_scenario_1(int is_3d)
     place_monster(1, 0, 713, 3500, 2000, 0);
 
     /* 1. Verify AI Hard Mode planner decides to attack the immune DEF wall for piercing damage */
-    D_8009B1D5 = 1; /* CPU turn */
+    gDuel_bActiveSide = 1; /* CPU turn */
     HmOptions opt = options();
     opt.attacks = 1;
     HmBoard b = board(&opt);
@@ -449,14 +456,14 @@ static void run_scenario_1(int is_3d)
     assert(dec.selection[10] == 56);               /* Targets Player slot 0 */
 
     /* 2. Execute combat in chosen view (2D or 3D) */
-    int player_lp_before = D_800E9FF0[0].life_points.signed_value;
+    int player_lp_before = gDuel_aSideStates[0].life_points.signed_value;
     execute_combat(20, 5, is_3d);
-    int player_lp_after = D_800E9FF0[0].life_points.signed_value;
+    int player_lp_after = gDuel_aSideStates[0].life_points.signed_value;
 
     /* Verify: Player took 3300 piercing LP damage */
     assert(player_lp_before - player_lp_after == 3300);
     /* Verify: Kuriboh survived battle (not destroyed, still occupied) */
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
 
     printf("[%s] Scenario 1: CPU Piercing vs Player Immune DEF -> PASSED\n", view);
 }
@@ -478,7 +485,7 @@ static void run_scenario_2(int is_3d)
     place_monster(1, 1, 2, 2800, 2000, 0);
 
     /* 1. Verify AI Hard Mode planner detects multi-hit shield and chains both attacks */
-    D_8009B1D5 = 1; /* CPU turn */
+    gDuel_bActiveSide = 1; /* CPU turn */
     gMonsterEffects.turn_side = 1;
     HmOptions opt = options();
     opt.attacks = 1;
@@ -492,7 +499,7 @@ static void run_scenario_2(int is_3d)
     /* 2. Execute first attack */
     execute_combat(20, 5, is_3d);
     /* Shield absorbed destruction: monster survived hit 1! */
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
     assert(gMonsterEffects.attacked_turn[5] == 1);
 
     /* After first attack: monster has survived 1 hit, so 0 shields left */
@@ -506,7 +513,7 @@ static void run_scenario_2(int is_3d)
     /* 3. Execute second attack */
     execute_combat(21, 5, is_3d);
     /* Shield broken: monster destroyed on hit 2! */
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
 
     printf("[%s] Scenario 2: CPU Multi-Attack Focus vs 2-Hit Shield -> PASSED\n", view);
 }
@@ -529,14 +536,14 @@ static void run_scenario_3(int is_3d)
         register_effect(18, MONSTER_DO_BATTLE_IMMUNITY, MONSTER_BATTLE_MOD_ALWAYS, MONSTER_RESET_TURN);
         place_monster(1, 0, 18, 300, 200, 1);
 
-        int cpu_lp_before = D_800E9FF0[1].life_points.signed_value;
+        int cpu_lp_before = gDuel_aSideStates[1].life_points.signed_value;
         execute_combat(5, 20, is_3d);
-        int cpu_lp_after = D_800E9FF0[1].life_points.signed_value;
+        int cpu_lp_after = gDuel_aSideStates[1].life_points.signed_value;
 
         /* Piercing dealt 3300 damage to CPU */
         assert(cpu_lp_before - cpu_lp_after == 3300);
         /* CPU monster survived */
-        assert((D_801A7AD8[20].flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
+        assert((gDuel_aCardRecords[20].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
     }
 
     /* 3b: Player Piercing vs CPU Non-Immune DEF */
@@ -549,14 +556,14 @@ static void run_scenario_3(int is_3d)
         /* CPU: Normal monster in DEF (200 DEF) */
         place_monster(1, 0, 100, 300, 200, 1);
 
-        int cpu_lp_before = D_800E9FF0[1].life_points.signed_value;
+        int cpu_lp_before = gDuel_aSideStates[1].life_points.signed_value;
         execute_combat(5, 20, is_3d);
-        int cpu_lp_after = D_800E9FF0[1].life_points.signed_value;
+        int cpu_lp_after = gDuel_aSideStates[1].life_points.signed_value;
 
         /* Piercing dealt 3300 damage to CPU */
         assert(cpu_lp_before - cpu_lp_after == 3300);
         /* CPU monster was destroyed */
-        assert((D_801A7AD8[20].flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
+        assert((gDuel_aCardRecords[20].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
     }
 
     printf("[%s] Scenario 3: Player Piercing vs CPU Immune DEF & Non-Immune DEF -> PASSED\n", view);
@@ -578,7 +585,7 @@ static void run_scenario_4(int is_3d)
     place_monster(1, 0, 1, 3000, 2500, 0);
 
     /* AI Hard Mode attacks Kuriboh to deal 2700 battle damage to Player's LP */
-    D_8009B1D5 = 1; /* CPU turn */
+    gDuel_bActiveSide = 1; /* CPU turn */
     HmOptions opt = options();
     opt.attacks = 1;
     HmBoard b = board(&opt);
@@ -587,14 +594,14 @@ static void run_scenario_4(int is_3d)
     assert(dec.selection[9] == 1);
     assert(dec.selection[10] == 56);
 
-    int player_lp_before = D_800E9FF0[0].life_points.signed_value;
+    int player_lp_before = gDuel_aSideStates[0].life_points.signed_value;
     execute_combat(20, 5, is_3d);
-    int player_lp_after = D_800E9FF0[0].life_points.signed_value;
+    int player_lp_after = gDuel_aSideStates[0].life_points.signed_value;
 
     /* Player took 2700 battle damage */
     assert(player_lp_before - player_lp_after == 2700);
     /* Kuriboh survived battle */
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
 
     printf("[%s] Scenario 4: CPU Attacks Player Battle-Immune ATK -> PASSED\n", view);
 }
@@ -614,14 +621,14 @@ static void run_scenario_5(int is_3d)
     register_effect(18, MONSTER_DO_BATTLE_IMMUNITY, MONSTER_BATTLE_MOD_ALWAYS, MONSTER_RESET_TURN);
     place_monster(1, 0, 18, 300, 200, 0);
 
-    int cpu_lp_before = D_800E9FF0[1].life_points.signed_value;
+    int cpu_lp_before = gDuel_aSideStates[1].life_points.signed_value;
     execute_combat(5, 20, is_3d);
-    int cpu_lp_after = D_800E9FF0[1].life_points.signed_value;
+    int cpu_lp_after = gDuel_aSideStates[1].life_points.signed_value;
 
     /* CPU took 2700 battle damage */
     assert(cpu_lp_before - cpu_lp_after == 2700);
     /* CPU Kuriboh survived battle */
-    assert((D_801A7AD8[20].flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
+    assert((gDuel_aCardRecords[20].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
 
     printf("[%s] Scenario 5: Player Attacks CPU Battle-Immune ATK/DEF -> PASSED\n", view);
 }
@@ -643,7 +650,7 @@ static void run_scenario_6(int is_3d)
 
     /* Turn 1: AI Hard Mode plans attack sequence */
     HmOptions o = options();
-    D_8009B1D5 = 1;
+    gDuel_bActiveSide = 1;
     HmBoard b = board(&o);
     HmDecision dec = Hm_PlanField(&b, &o, &rules, NULL);
 
@@ -655,7 +662,7 @@ static void run_scenario_6(int is_3d)
     execute_combat(20, 5, is_3d);
 
     /* Player's monster absorbed hit 1 and survived */
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
     assert(gMonsterEffects.attacked_summon[5] == 1);
 
     /* Turn 2: Turn ends, attacked_turn resets to 0, but attacked_summon remains 1! */
@@ -674,7 +681,7 @@ static void run_scenario_6(int is_3d)
     execute_combat(20, 5, is_3d);
 
     /* Player's monster destroyed on 2nd hit! */
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
 
     printf("[%s] Scenario 6: CPU Persistent Shield Chipping Across Turns -> PASSED\n", view);
 }
@@ -696,17 +703,17 @@ static void run_scenario_7(int is_3d)
 
     /* Hit 1 on Copy 1: survives (1/2 attacks) */
     execute_combat(20, 5, is_3d);
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
     assert(gMonsterEffects.attacked_duel[5] == 1);
 
     /* Hit 2 on Copy 1: survives (2/2 attacks) */
     execute_combat(20, 5, is_3d);
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0);
     assert(gMonsterEffects.attacked_duel[5] == 2);
 
     /* Hit 3 on Copy 1: shield exhausted, Copy 1 is destroyed */
     execute_combat(20, 5, is_3d);
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
 
     /* Now Player summons Copy 2 of Card 18 from deck into zone 5 */
     place_monster(0, 0, 18, 1000, 1500, 1);
@@ -716,7 +723,7 @@ static void run_scenario_7(int is_3d)
     /* CPU attacks Copy 2: destroyed on the very first attack because Card 18
      * already exhausted its 2-attack duel shield on Copy 1! */
     execute_combat(20, 5, is_3d);
-    assert((D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
+    assert((gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) == 0);
 
     printf("[%s] Scenario 7: In a Duel Reset Shared Across Card Copies -> PASSED\n", view);
 }

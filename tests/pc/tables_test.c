@@ -62,6 +62,14 @@ int Cards_Reference(const JsonValue *value)
     if (Json_TypeOf(value) == JSON_NUMBER) return Cards_Valid((int)Json_Number(value, 0)) ? (int)Json_Number(value, 0) : -1;
     return Cards_Named(Json_String(value, ""));
 }
+long Mods_EachFusion(const char *id, int (*each)(const JsonValue *, long, void *), void *context, char *error,
+                     size_t error_size)
+{
+    (void)id; (void)each; (void)context; (void)error; (void)error_size;
+    return 0;
+}
+static int refusals;
+void Mods_RefuseApplying(const char *id, const char *why) { (void)id; (void)why; refusals++; }
 void Mods_Note(const char *id, const char *format, ...)
 {
     va_list arguments;
@@ -127,6 +135,68 @@ static unsigned total(const unsigned short *weights)
     int id;
     for (id = 1; id <= gCard_nCount; id++) sum += weights[id];
     return sum;
+}
+
+/* Memory runs out while a mod's fusions are read, then a mod goes after they all were:
+ * nothing of it stays, its {"remove": "all"} least of all, and the others are as they
+ * were. */
+static void refused_fusions(void)
+{
+    char error[128];
+    int result = -1;
+    JsonDocument *a = Json_Parse("{\"fusions\":[{\"with\":[1,2],\"result\":3}]}", error, sizeof(error));
+    JsonDocument *b = Json_Parse("{\"fusions\":[{\"remove\":\"all\"},{\"remove\":5},{\"with\":[3,4],\"result\":6},"
+                                 "{\"with\":[4,5],\"result\":7},{\"with\":[5,6],\"result\":8}]}", error, sizeof(error));
+    JsonDocument *c = Json_Parse("{\"fusions\":[{\"with\":[7,8],\"result\":9}]}", error, sizeof(error));
+    assert(a && b && c);
+    Tables_Clear();
+    refusals = 0;
+    Tables_AddFrom("a", NULL, Json_Root(a));
+    FusionTable_LimitRows(3);
+    Tables_AddFrom("b", NULL, Json_Root(b));
+    FusionTable_LimitRows(-1);
+    assert(refusals == 1 && FusionTable_Count() == 1);
+    assert(Tables_FilterFusion(50) == 50 && Tables_FilterFusion(5) == 5);
+    Tables_AddFrom("c", NULL, Json_Root(c));
+    assert(refusals == 1);
+    assert(Tables_Fusion(1, 2, &result) && result == 3);
+    assert(!Tables_Fusion(3, 4, &result));
+    assert(Tables_Fusion(7, 8, &result) && result == 9);
+    /* The same mod read whole, and dropped after: as if it had never been. */
+    Tables_Clear();
+    Tables_AddFrom("a", NULL, Json_Root(a));
+    Tables_AddFrom("b", NULL, Json_Root(b));
+    Tables_AddFrom("c", NULL, Json_Root(c));
+    assert(Tables_FilterFusion(50) == 0 && Tables_FilterFusion(5) == 0);
+    assert(fusion_span_count == 3);
+    drop_fusion_span(1);
+    assert(fusion_span_count == 2 && FusionTable_Count() == 2);
+    assert(Tables_FilterFusion(50) == 50 && Tables_FilterFusion(5) == 5);
+    assert(Tables_Fusion(1, 2, &result) && result == 3);
+    assert(!Tables_Fusion(3, 4, &result));
+    assert(Tables_Fusion(7, 8, &result) && result == 9);
+    Tables_Clear();
+    Json_Free(a);
+    Json_Free(b);
+    Json_Free(c);
+}
+
+/* Tables_Equip as it was before its index: every rule read. */
+static int every_rule(int equip, int monster)
+{
+    const EquipRule *best = NULL;
+    int i, base_equip = Cards_BaseId(equip), effect_equip = Cards_EffectId(equip);
+    if (!equip_count || !Cards_Valid(equip) || !Cards_Valid(monster)) return -1;
+    for (i = 0; i < equip_count; i++) {
+        const EquipRule *rule = &equips[i];
+        int match;
+        if (rule->equip != equip && rule->equip != base_equip && rule->equip != effect_equip) continue;
+        match = rule->kind == TARGET_ANY || (rule->kind == TARGET_TYPE && rule->target == Cards_Type(monster)) ||
+                (rule->kind == TARGET_CARD && (rule->target == monster || rule->target == Cards_BaseId(monster)));
+        if (!match) continue;
+        if (!best || rule->order > best->order || (rule->order == best->order && rule->kind >= best->kind)) best = rule;
+    }
+    return best ? best->allow : -1;
 }
 
 int main(void)
@@ -229,6 +299,19 @@ int main(void)
     assert(Tables_Equip(20, 6) == -1 && Tables_Equip(CARD_COUNT + 20, 12) == 1);
     add("b", "{\"equips\": [{\"card\": 20, \"replace\": true, \"add\": [6]}]}");
     assert(Tables_Equip(20, 6) == 1 && Tables_Equip(20, 12) == 0 && Tables_Equip(20, 7) == 0);
+    /* The index answers as reading every rule does: entries of an equip and
+     * of its copy (whose questions read both) interleaved, asked between
+     * mods, so the index is made again after each. */
+    add("c", "{\"equips\": [{\"card\": 742, \"add\": [12, \"Warrior\"], \"remove\": [5]},"
+             "{\"card\": 20, \"add\": [5, 13], \"remove\": [\"Dragon\"]},"
+             "{\"card\": 742, \"replace\": true, \"add\": [13, 9]}]}");
+    for (int equip = 20; equip <= 742; equip += 722)
+        for (int monster = 1; monster <= gCard_nCount; monster++) assert(Tables_Equip(equip, monster) == every_rule(equip, monster));
+    assert(Tables_Equip(742, 13) == 1 && Tables_Equip(742, 12) == 0 && Tables_Equip(20, 13) == 1 && Tables_Equip(20, 5) == 1);
+    add("d", "{\"equips\": [{\"card\": 20, \"add\": [\"Dragon\"]}]}");
+    assert(Tables_Equip(20, 13) == 1 && Tables_Equip(742, 12) == 1 && Tables_Equip(742, 9) == 1);
+    for (int equip = 20; equip <= 742; equip += 722)
+        for (int monster = 1; monster <= gCard_nCount; monster++) assert(Tables_Equip(equip, monster) == every_rule(equip, monster));
 
     /* Rituals: a new recipe, then removed by a later mod. */
     add("a", "{\"rituals\": [{\"card\": \"Black Luster Ritual\", \"tributes\": [1, 2, \"test:copy:1\"], \"result\": 12}]}");
@@ -652,7 +735,7 @@ int main(void)
     assert(Tables_StartingLifePoints(0, -1, 8000) == 16000);   /* two-player duels too */
     assert(Tables_MaxLifePoints(16000) == 16000 && Tables_StarchipCap() == 5000000);
     assert(Tables_ChestLimit() == 99 && Tables_FreeDuelRecordCap() == 9999 && Tables_Limit("defense") == 20000);
-    add("lim2", "{\"limits\": {\"attack\": 0, \"life_points\": {\"player\": 4000, \"max\": 32767,"
+    add("lim2", "{\"limits\": {\"attack\": 0, \"life_points\": {\"player\": 4000, \"max\": 65535,"
                 " \"duelists\": {\"Heishin\": 12000, \"Seto\": {\"player\": 100, \"opponent\": 200},"
                 " \"all\": {\"player\": 7000}}},"
                 " \"two_player\": {\"start\": 9000, \"max\": 20000, \"step\": 1000}}}");
@@ -663,19 +746,19 @@ int main(void)
     assert(Tables_StartingLifePoints(0, 7, 8000) == 100 && Tables_StartingLifePoints(1, 7, 8000) == 200);
     assert(Tables_StartingLifePoints(1, 9, 8000) == 16000);  /* the opponent's side, from lim1's start */
     assert(Tables_StartingLifePoints(0, -1, 8000) == 4000);  /* a two-player duel has no duelist */
-    assert(Tables_MaxLifePoints(4000) == 32767 && Tables_Limit("life_points_max") == 32767);
+    assert(Tables_MaxLifePoints(4000) == 65535 && Tables_Limit("life_points_max") == 65535);
     assert(Tables_TwoPlayerLifePoints(TABLES_TWO_PLAYER_START, 8000) == 9000);
     assert(Tables_TwoPlayerLifePoints(TABLES_TWO_PLAYER_MAX, 8000) == 20000);
     assert(Tables_TwoPlayerLifePoints(TABLES_TWO_PLAYER_STEP, 500) == 1000);
     /* Past the storage: held at the most the game keeps, with a note each;
      * the wrong kind of value is left out with one. */
     notes = 0;
-    add("lim3", "{\"limits\": {\"stats\": 40000, \"life_points\": {\"start\": 99999, \"max\": 0},"
+    add("lim3", "{\"limits\": {\"stats\": 70000, \"life_points\": {\"start\": 99999, \"max\": 0},"
                 " \"two_player\": {\"start\": 30000, \"max\": 25000}, \"chest\": 300,"
                 " \"starchips\": 123456789, \"free_duel_record\": \"lots\", \"lp\": 3}}");
     assert(notes == 7);   /* stats, start, max 0, chest, starchips, "lots", "lp" */
-    assert(Tables_StatCap(0) == 32767 && Tables_StatCap(1) == 32767);
-    assert(Tables_StartingLifePoints(1, 9, 8000) == 32767 && Tables_MaxLifePoints(8000) == 32767);
+    assert(Tables_StatCap(0) == 65535 && Tables_StatCap(1) == 65535);
+    assert(Tables_StartingLifePoints(1, 9, 8000) == 65535 && Tables_MaxLifePoints(8000) == 65535);
     assert(Tables_ChestLimit() == 255 && Tables_StarchipCap() == 99999999u && Tables_FreeDuelRecordCap() == 9999);
     assert(Tables_TwoPlayerLifePoints(TABLES_TWO_PLAYER_START, 8000) == 25000);   /* held at the top */
     /* A top under the disc's start or the step: both are held at it. */
@@ -692,7 +775,18 @@ int main(void)
     assert(notes == 4);
     /* A key misspelt inside life_points or two_player is said too. */
     add("lim7", "{\"limits\": {\"life_points\": {\"strat\": 9000}, \"two_player\": {\"stpe\": 100}}}");
-    assert(notes == 6 && Tables_StartingLifePoints(1, 9, 8000) == 32767);
+    assert(notes == 6 && Tables_StartingLifePoints(1, 9, 8000) == 65535);
+    /* ATK, DEF and LP are unsigned halfwords on the PC (types.h, STAT16): up
+     * to 65535 with no note; a bonus stays a signed one. */
+    notes = 0;
+    add("lim8", "{\"limits\": {\"stats\": 65535, \"life_points\": {\"start\": 60000, \"max\": 65535},"
+                " \"two_player\": {\"start\": 40000, \"max\": 65535, \"step\": 5000}},"
+                " \"equip_bonus_default\": 40000}");
+    assert(notes == 1);   /* the bonus only */
+    assert(Tables_StatCap(0) == 65535 && Tables_StatCap(1) == 65535 && Tables_StatCapEither() == 65535);
+    assert(Tables_StartingLifePoints(1, 9, 8000) == 60000 && Tables_MaxLifePoints(60000) == 65535);
+    assert(Tables_TwoPlayerLifePoints(TABLES_TWO_PLAYER_START, 8000) == 40000);
+    assert(Tables_TwoPlayerLifePoints(TABLES_TWO_PLAYER_MAX, 8000) == 65535);
 
     /* Values: the disc's until a mod says (the retail argument comes back
      * untouched); the latest mod wins each; past what the game keeps or
@@ -734,7 +828,7 @@ int main(void)
     assert(Tables_RankAdjustment(40) == -10);                  /* val1's still */
     notes = 0;
     add("val3", "{\"limits\": {\"deck_copies\": 41, \"swords_turns\": 0, \"starchip_prize\": {\"S\": 2000, \"Z\": 1},"
-                " \"rank_score\": {\"start\": 150, \"exodia\": \"lots\"}, \"crush_card\": 40000,"
+                " \"rank_score\": {\"start\": 150, \"exodia\": \"lots\"}, \"crush_card\": 70000,"
                 " \"spellbinding_circle\": 12000, \"new_game_starchips\": -1}}");
     /* deck_copies 41, swords 0, S 2000, "Z", start 150, "lots", crush 40000,
      * spellbinding 12000, starchips -1 */
@@ -743,7 +837,7 @@ int main(void)
     assert(Tables_Value(TABLES_VALUE_SWORDS_TURNS, 3) == 5);    /* 0 left out */
     assert(Tables_Value(TABLES_VALUE_PRIZE + 4, 5) == TABLES_VALUE_PRIZE_MAX);
     assert(Tables_Value(TABLES_VALUE_RANK_START, 50) == 60);    /* past 99 left out */
-    assert(Tables_Value(TABLES_VALUE_CRUSH_CARD, 1500) == 32767 && Tables_Value(TABLES_VALUE_SPELLBINDING, 500) == 9999);
+    assert(Tables_Value(TABLES_VALUE_CRUSH_CARD, 1500) == 65535 && Tables_Value(TABLES_VALUE_SPELLBINDING, 500) == 9999);
     add("val4", "{\"limits\": {\"rank_score\": 5, \"starchip_prize\": [1]}}");
     assert(notes == 11);
     Tables_Clear();
@@ -793,5 +887,6 @@ int main(void)
     }
     while (document_count) Json_Free(documents[--document_count]);
     puts("tables: ok");
+    refused_fusions();
     return 0;
 }

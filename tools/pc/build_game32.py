@@ -42,14 +42,19 @@ loads and whose SDL_main it runs, is a loader that puts the game at that base
 src/pc/platform/android.c. It is ELF, so the Linux steps apply, except that
 sections cannot be placed at chosen addresses (as on Windows). The APK is packaged beside it (<build>/memories-<abi>.apk, by
 package_android.py) with the SDK's build tools; notes/pc-build.md, "Android"."""
-import argparse, concurrent.futures, csv, filecmp, glob, hashlib, json, os, re, shutil, struct, subprocess, sys
+import argparse, concurrent.futures, csv, filecmp, glob, hashlib, json, os, pathlib, re, shutil, struct, subprocess, sys
 import build_process
-from build_config import BACKENDS, GATED_MODULES, MODULE_CONFIG, MODULES, TARGETS, game_sources, native_sources
+from build_config import (BACKENDS, GATED_MODULES, MODULE_CONFIG, MODULES, SOURCE_ADDRESSED_MODULES, TARGETS,
+                          NOT_LENT_TO_MODS, game_sources, native_sources, newest_input)
+import model_gate
+import model_gate_port
+import pe_layout
 import ptr32_stores
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ELF = "tmp/project-build/SLUS_014.11.elf"
 ADDRESSES = "config/pc/guest_addresses.txt"
+RELEASED_EXPORTS = "config/pc/released_exports.txt"   # names released SDKs lent that upstream renamed
 # --target windows on Linux cross-compiles with the llvm-mingw that
 # build_win32_deps.py fetches; the rest of this file only asks WINDOWS. Read
 # before argparse because the flags and tools below depend on it.
@@ -277,6 +282,16 @@ def host_address(address):
 HOST_LIBC = {"printf", "sprintf", "strcmp", "strcpy", "bzero", "qsort", "memcpy", "memset",
              "memmove", "strlen", "strcat", "strncmp", "strncpy", "memcmp"}
 
+# The stack probe a Windows compiler calls in a function whose frame passes
+# a page (shape 439's sprays, variant456_sprays.c: about 12 KB of arrays),
+# as C names (c_name): i686 `_alloca` (clang's `__alloca`; GCC's
+# `___chkstk_ms` is `__chkstk_ms`), x86-64 `___chkstk_ms`. The toolchain's
+# runtime defines it and the link takes it from there. It is not a C function
+# (the size comes in eax), so it is neither a pinned name nor a stub, nor one
+# of HOST_LIBC, which build_arm64.py renames to GuestRuntime_*. The game stack
+# it walks is committed (state.c), so each page it touches is there.
+STACK_PROBES = ({"___chkstk_ms"} if X64 else {"_alloca", "__chkstk_ms"}) if WINDOWS else set()
+
 def c_name(symbol):
     """The C name of an object-file symbol, or None for toolchain symbols."""
     if X64:
@@ -285,6 +300,10 @@ def c_name(symbol):
     if not WINDOWS:
         return symbol
     return symbol[1:] if symbol.startswith("_") else None
+
+# A compiler launcher such as ccache in front of every C compile (not the
+# assembler, the link or the binutils): MEMORIES_CC_LAUNCHER=ccache.
+COMPILE = [*os.environ.get("MEMORIES_CC_LAUNCHER", "").split(), CC]
 
 def run(command):
     result = build_process.run(command)
@@ -383,7 +402,7 @@ def compile_unit(job):
         # (tools/pc/ptr32_stores.py). One optimization pipeline still runs,
         # in the second step.
         ir = obj[:-2] + ".ll"
-        run([CC, *flags, "-S", "-emit-llvm", "-Xclang", "-disable-llvm-passes", source, "-o", ir])
+        run([*COMPILE, *flags, "-S", "-emit-llvm", "-Xclang", "-disable-llvm-passes", source, "-o", ir])
         with open(ir, encoding="utf-8") as handle:
             text = handle.read()
         try:
@@ -392,9 +411,9 @@ def compile_unit(job):
             sys.exit(f"{source}: {error}")
         with open(ir, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
-        run([CC, *flags, "-Wno-unused-command-line-argument", "-c", ir, "-o", obj])
+        run([*COMPILE, *flags, "-Wno-unused-command-line-argument", "-c", ir, "-o", obj])
     else:
-        run([CC, *flags, "-c", source, "-o", obj])
+        run([*COMPILE, *flags, "-c", source, "-o", obj])
     if os.path.exists(obj + ".aliased"):
         os.remove(obj + ".aliased")  # the fresh object names them itself (see main)
     if WINDOWS and not X64:
@@ -417,11 +436,21 @@ def symbols(objects):
             {"U": undefined, "C": tentative}.get(parts[-2], defined).add(c_name(parts[-1]))
     return defined, tentative, undefined
 
-def rename_coff_sections(path, renames):
+def rename_coff_sections(path, renames, empty=True):
     """objcopy --rename-section for COFF objects, which llvm-objcopy lacks.
     The contents get a $m suffix on Windows: lld sorts a section's $-suffixed
     parts by suffix, which puts them between the $a and $z markers that stand
-    in for ELF's __start_ and __stop_ symbols."""
+    in for ELF's __start_ and __stop_ symbols.
+    empty=False does not rename a section with no bytes (clang writes .data
+    and .bss into every COFF object), so it adds no output section of its
+    own. lld reserves a section header for every output section it has
+    before it drops the empty ones, and llvm-strip then shrinks the headers
+    to the sections left without moving them: the model modules' empty ovl_*
+    sections (238 modules on 2026-11-15) put .text at 0x6000 behind 0x400
+    bytes of headers, an image Windows will not load (pe_layout.py). An empty
+    one renamed before (an object a build made before this, which is not
+    rebuilt for it) gets its first name back."""
+    back = {} if empty else {new: old for old, new in reversed(list(renames.items()))}
     with open(path, "rb") as handle:
         data = bytearray(handle.read())
     _, count, _, symbols_at, symbol_count, optional_size, _ = struct.unpack_from("<HHIIIHH", data, 0)
@@ -436,7 +465,10 @@ def rename_coff_sections(path, renames):
         if field.startswith(b"/"):
             start = strings_at + int(field[1:])
             field = bytes(data[start:data.index(b"\0", start)])
-        new = renames.get(field.decode())
+        if empty or struct.unpack_from("<I", data, at + 16)[0]:       # SizeOfRawData
+            new = renames.get(field.decode())
+        else:
+            new = back.get(field.decode())
         if new is None:
             continue
         encoded = new.encode()
@@ -576,7 +608,7 @@ def write_guest_branches(build, branches):
             push = "subq $8, %rsp\\n    movl $0x{0:08X}, (%rsp)" if X64 else "pushl $0x{0:08X}"
             handle.writelines(f'__asm__(".text\\n.globl {PREFIX}{name}\\n{PREFIX}{name}:\\n    ' + push.format(address) +
                               f'\\n    jmp {PREFIX}Memories_GuestBranchDirect\\n");\n' for name, address in sorted(branches.items()))
-    run([CC, *NATIVE_CFLAGS, "-c", f"{build}/guest_branches.c", "-o", f"{build}/guest_branches.o"])
+    run([*COMPILE, *NATIVE_CFLAGS, "-c", f"{build}/guest_branches.c", "-o", f"{build}/guest_branches.o"])
     return f"{build}/guest_branches.o"
 
 MOD_INTERNALS = ("Mods_", "Json_", "ObjectLoader_")  # the mod system itself (src/pc/mods)
@@ -599,7 +631,7 @@ def write_mod_exports(build, names, aliases):
     library functions from mod_libc.c."""
     identifier = lambda name: (name[:1].isalpha() or name[:1] == "_") and all(c.isalnum() or c == "_" for c in name)
     table = {name: name for name in names
-             if identifier(name) and name not in HOST_LIBC and name != "main"
+             if identifier(name) and name not in HOST_LIBC and name not in NOT_LENT_TO_MODS and name != "main"
              and not name.startswith(MOD_INTERNALS + ("__",))}
     table.update((name, target) for name, target in aliases.items() if target in table)
     with open(f"{build}/mod_exports.c", "w") as handle:
@@ -614,7 +646,24 @@ def write_mod_exports(build, names, aliases):
     flags = list(NATIVE_CFLAGS)
     if ANDROID_COMPAT in flags:
         del flags[flags.index(ANDROID_COMPAT) - 1:flags.index(ANDROID_COMPAT) + 1]   # and its -include
-    run([CC, *flags, "-fno-builtin", "-w", "-c", f"{build}/mod_exports.c", "-o", f"{build}/mod_exports.o"])
+    run([*COMPILE, *flags, "-fno-builtin", "-w", "-c", f"{build}/mod_exports.c", "-o", f"{build}/mod_exports.o"])
+
+def with_source_addressed(lines):
+    """The file's lines with the sections of the modules that have no retail
+    ELF (SOURCE_ADDRESSED_MODULES: MODEL.MRG's variant modules, which the
+    table config/pc/model_gate.csv ports) written from their C, at the end,
+    as tools/pc/model_gate.py gives them."""
+    kept, skipping = [], False
+    for line in lines:
+        if line.startswith("["):
+            skipping = line.strip()[1:-1] in SOURCE_ADDRESSED_MODULES
+        if not skipping:
+            kept.append(line.replace("\r\n", "\n"))
+    for name, found in model_gate.address_sections().items():
+        kept.append(f"[{name}]\n")
+        kept.extend(f"{symbol} {address:08X}\n" for symbol, address in sorted(found.items()))
+    return kept
+
 
 def guest_addresses():
     """The retail address of every global in the resident image and in each
@@ -622,7 +671,8 @@ def guest_addresses():
     when they are here, which also refreshes ADDRESSES, else from ADDRESSES.
     Returns ({name: address}, {module: {name: address}}, (start, end))."""
     elfs = {"SLUS_014.11": ELF}
-    elfs.update((name, "tmp/overlays/{0}/build/{0}.elf".format(MODULE_CONFIG.get(name, name))) for name, _, _, _ in MODULES)
+    elfs.update((name, "tmp/overlays/{0}/build/{0}.elf".format(MODULE_CONFIG.get(name, name))) for name, _, _, _ in MODULES
+                if name not in SOURCE_ADDRESSED_MODULES)
     if all(os.path.exists(path) for path in elfs.values()):
         tables = {}
         for name, path in elfs.items():
@@ -637,12 +687,19 @@ def guest_addresses():
             parts = line.replace("[", " ").replace("]", " ").split()
             if len(parts) > 5 and parts[1] == ".text":
                 text = (int(parts[3], 16), int(parts[3], 16) + int(parts[5], 16))
+        # The matching build's .text section also holds the executable's data
+        # (upstream links one section from 0x800129D8 to 0x800FE728); the code
+        # ends at its text_TEXT_END marker, and a name past it is data to pin,
+        # never a function to stub.
+        if "text_TEXT_END" in tables["SLUS_014.11"]:
+            text = (text[0], tables["SLUS_014.11"]["text_TEXT_END"])
         lines = ["# Retail addresses of the game's globals, for tools/pc/build_game32.py. Written by it\n",
                  "# from the matching build's ELFs when they are present; commit it when it changes.\n",
                  f"text {text[0]:08X} {text[1]:08X}\n"]
         for name, found in tables.items():
             lines.append(f"[{name}]\n")
             lines.extend(f"{symbol} {address:08X}\n" for symbol, address in sorted(found.items()))
+        lines = with_source_addressed(lines)
         current = open(ADDRESSES).read() if os.path.exists(ADDRESSES) else None
         if current != "".join(lines):
             with open(ADDRESSES, "w", newline="\n") as handle:
@@ -650,6 +707,15 @@ def guest_addresses():
             print(f"{ADDRESSES}: updated from the matching build; commit it")
     elif not os.path.exists(ADDRESSES):
         sys.exit(f"{ADDRESSES} is missing, and so are the matching build's ELFs (make match match-overlays)")
+    else:
+        # No ELFs here: the file stands, but the sections of the modules that
+        # have none follow their C, as they do with the ELFs.
+        with open(ADDRESSES) as handle:
+            lines = handle.readlines()
+        if with_source_addressed(lines) != lines:
+            with open(ADDRESSES, "w", newline="\n") as handle:
+                handle.writelines(with_source_addressed(lines))
+            print(f"{ADDRESSES}: the model modules' sections updated from their C; commit it")
     tables, text, section = {}, (0, 0), None
     with open(ADDRESSES) as handle:
         for line in handle:
@@ -662,7 +728,7 @@ def guest_addresses():
                 section = tables.setdefault(parts[0][1:-1], {})
             else:
                 section[parts[0]] = int(parts[1], 16)
-    missing = [name for name in elfs if name not in tables]
+    missing = [name for name in [*elfs, *sorted(SOURCE_ADDRESSED_MODULES)] if name not in tables]
     if missing:
         sys.exit(f"{ADDRESSES} has no section for {', '.join(missing)}")
     return tables["SLUS_014.11"], {name: tables[name] for name, _, _, _ in MODULES}, text
@@ -869,6 +935,8 @@ def write_sdk(build, target="i386"):
         relative = os.path.relpath(header, "src")
         if relative.startswith(os.path.join("pc", "compat", "android")):
             continue   # the Android build's own stand-ins for system headers, not the game's
+        if relative == os.path.join("pc", "audio", "fifo.h"):
+            continue   # the host's audio FIFO (threads, nanosleep): it needs a system libc, which a mod's has not
         if relative.startswith(os.path.join("pc", "mods", "sdk")):
             relative = os.path.join("libc", os.path.relpath(header, "src/pc/mods/sdk"))
         copy_if_changed(header, os.path.join(sdk, "include", relative))
@@ -897,6 +965,11 @@ def write_sdk(build, target="i386"):
     for listed in own:
         with open(f"{sdk}/{listed}", "w") as handle:
             handle.write(names)
+    # Header paths released SDKs shipped that this tree no longer has
+    # (config/pc/sdk_header_aliases.txt, tools/pc/sdk_headers.py): a mod
+    # written against one keeps compiling whichever target it is built for.
+    import sdk_headers
+    sdk_headers.stage(pathlib.Path(sdk, "include"))
     # The translated game's tables, which build_mod.py puts a mod through
     # the guest pass with (aarch64-translated: build_arm64.py writes them),
     # and the desktop SDKs carry too (tools/pc/package.py).
@@ -908,6 +981,18 @@ def write_sdk(build, target="i386"):
     for path in glob.glob(f"{sdk}/exports*.txt"):
         if os.path.basename(path) not in own:
             os.remove(path)   # another target's, in a folder reused for this one
+    # The model-migration tool (tools/model_gate.py mod-migrate): its Python,
+    # tables and the C of every native model module, each as model_sdk.py
+    # computes it, and the stamp that holds the SDK to them. Its span-word
+    # labels are checked here, where the checkout is; a build whose labels
+    # are stale says so, and so does the stamp; neither stops a build or a
+    # release (labels describe and gate nothing).
+    import model_sdk
+    stamp = model_sdk.install(pathlib.Path(sdk), copy_if_changed)
+    for problem in stamp["labels"]["problems"]:
+        print(f"build_game32: WARNING: the SDK's model tool would report every span-word label as stale: {problem}; "
+              "regenerate them on Windows with clang: python tools/pc/model_span_words.py (nothing here stops)",
+              file=sys.stderr)
     stale = f"{build}/include"   # the lone modapi.h copy from before the SDK
     if os.path.isdir(stale):
         shutil.rmtree(stale)
@@ -1049,7 +1134,7 @@ def write_version(build, force=False):
             handle.write(text)
     stale = not os.path.exists(f"{build}/version.o") or os.path.getmtime(f"{build}/version.o") < os.path.getmtime(path)
     if force or stale:
-        run([CC, *NATIVE_CFLAGS, "-c", path, "-o", f"{build}/version.o"])
+        run([*COMPILE, *NATIVE_CFLAGS, "-c", path, "-o", f"{build}/version.o"])
     return f"{build}/version.o"
 
 X64_GATE = "tools/pc/x64_compiler_gate.c"
@@ -1159,7 +1244,9 @@ def main():
               "ptr32: the compiler keeps store widths through __ptr32: the pass can be retired "
               "(notes/pc-build.md)" + ("; skipped" if skip else ""))
         PTR32_PASS = not skip
-    headers = glob.glob("src/**/*.h", recursive=True) + glob.glob("mods/**/*.h", recursive=True) + [__file__, "config/pc/host_symbol_renames.txt"]
+    # .inc: the X-macro tables units include (model_gate_table.inc among them).
+    headers = glob.glob("src/**/*.h", recursive=True) + glob.glob("src/**/*.inc", recursive=True) + \
+        glob.glob("mods/**/*.h", recursive=True) + [__file__, "config/pc/host_symbol_renames.txt"]
     if A64:
         headers.append("tools/pc/ptr32_stores.py")   # it rewrites every unit's IR (compile_unit)
     NEWEST_HEADER = max(os.path.getmtime(path) for path in headers)
@@ -1210,8 +1297,10 @@ def main():
     if not options.release:
         NATIVE_CFLAGS.append("-DMEMORIES_TEST_HOOKS")
     native_newest = max(NEWEST_HEADER, flags_changed(f"{options.build}/native-flags.txt", NATIVE_CFLAGS))
-    jobs = [(s, obj(s), CFLAGS, renames_file, NEWEST_HEADER) for s in game]
-    jobs += [(s, obj(s), NATIVE_CFLAGS, None, native_newest) for s in NATIVE]
+    # A unit's object is stale when anything it includes is newer, not only
+    # a header: slot B's wrappers include slot A's C (build_config.newest_input).
+    jobs = [(s, obj(s), CFLAGS, renames_file, max(NEWEST_HEADER, newest_input(s))) for s in game]
+    jobs += [(s, obj(s), NATIVE_CFLAGS, None, max(native_newest, newest_input(s))) for s in NATIVE]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         list(pool.map(compile_unit, jobs))
 
@@ -1236,7 +1325,7 @@ def main():
                       for places in [resident_elf] + [module_elf[o] for o in others])}
         if name in GATED_MODULES:
             # Everything it defines: a resident call by the retail name (the
-            # credits' func_801807B0) must still reach the gate at that address.
+            # credits' Credits_InitPresentation) must still reach the gate at that address.
             clash |= defined | common
         # clang's weak copies of the AArch64 branch thunks are in every object and must stay the one name the
         # port's strong thunks replace (check_arm_branches).
@@ -1247,8 +1336,15 @@ def main():
             for old, new in sorted(renamed[name].items()):
                 command.append(f"--redefine-sym={PREFIX}{old}={PREFIX}{new}")
             if WINDOWS:
+                # A gated module's empty ones are not made ovl_* sections: it
+                # may have no variables (below), so it then has no ovl_*
+                # sections and no markers (Memories_Modules does not list it
+                # anyway). Its sources are game units too, so the rename
+                # below makes those empty .data/.bss game_data$m/game_bss$m:
+                # nothing in game_data and game_bss, and no section of their own.
                 rename_coff_sections(obj(source), {".data": f"ovl_{name}_data$m", ".bss": f"ovl_{name}_bss$m",
-                                                   ".sdata": f"ovl_{name}_data$n", ".sbss": f"ovl_{name}_data$n"})
+                                                   ".sdata": f"ovl_{name}_data$n", ".sbss": f"ovl_{name}_data$n"},
+                                     empty=name not in GATED_MODULES)
             else:
                 for section in (".data", ".sdata"):
                     command.append(f"--rename-section={section}=ovl_{name}_data")
@@ -1269,7 +1365,7 @@ def main():
     # retail .sdata the matching build keeps them in) are game variables as
     # much as .data's: in a host section of their own they were in no save
     # state, so a state loaded in the opening movie decoded into the wrong
-    # one of its two buffers (D_8009B066) from then on. ELF renames them
+    # one of its two buffers (gMovie_bInputSlot) from then on. ELF renames them
     # with .data (below); here they go after it ($n), where no variable
     # that was there before moves, and states from before keep loading
     # (state.c takes a shorter variables chunk as the start of these).
@@ -1287,7 +1383,8 @@ def main():
     # A shared object (Android) is loaded where the system chooses, so its
     # sections cannot be fixed either.
     fixed = dict(FIXED_SECTIONS) if not WINDOWS and not ANDROID else {}
-    for index, (name, _, _, bank) in enumerate(module for module in MODULES if module[3] and fixed):
+    for index, (name, _, _, bank) in enumerate(
+            module for module in MODULES if module[3] and fixed and module[0] not in SOURCE_ADDRESSED_MODULES):
         fixed[f"ovl_{name}_data"] = MODULE_SECTIONS + index * 0x400000
         fixed[f"ovl_{name}_bss"] = MODULE_SECTIONS + index * 0x400000 + 0x200000
     digest = hashlib.sha256()
@@ -1299,7 +1396,7 @@ def main():
     game_defined, tentative, undefined = symbols([obj(s) for s in game])
     for source in game:
         # Names an earlier build renamed away in this object (below): still
-        # wanted, or the rebuilt table loses them (func_8001352C, for one).
+        # wanted, or the rebuilt table loses them (ViewState_ApplyOrbit, for one).
         if os.path.exists(obj(source) + ".aliased"):
             with open(obj(source) + ".aliased") as handle:
                 undefined.update(handle.read().split())
@@ -1309,6 +1406,8 @@ def main():
     functions = {row["name"]: row["status"] for row in rows}
     overlay_rows = []
     for name, _, identifier, bank in MODULES:
+        if name in SOURCE_ADDRESSED_MODULES:
+            continue   # gated, with no function list of its own
         with open(f"config/slus_01411/overlays/{MODULE_CONFIG.get(name, name)}_functions.csv") as handle:
             for row in csv.DictReader(handle):
                 row["name"] = renamed.get(name, {}).get(row["name"], row["name"])
@@ -1320,6 +1419,11 @@ def main():
     for name, _, _, _ in MODULES:
         for symbol, address in module_elf[name].items():
             addresses.setdefault(renamed.get(name, {}).get(symbol, symbol), address)
+    # Upstream's names for resident functions the ported model modules call
+    # where the port names the address otherwise (model_gate_names.txt): an
+    # alias to the port's name below, like a func_ name's.
+    for symbol, address in model_gate_port.read_names().items():
+        addresses.setdefault(symbol, address)
 
     # A native definition replaces the game's: weaken the original so the
     # linker prefers src/pc/overrides (calls are symbol-relative at -O0).
@@ -1355,7 +1459,8 @@ def main():
                 run([OBJCOPY, *[f"--weaken-symbol={name}" for name in hits], obj(source)])
     # Position-independent i386 code (Android) names the GOT, which the
     # linker defines.
-    wanted = (undefined | tentative | KEPT_FOR_MODS) - game_defined - native_defined - HOST_LIBC - {"_GLOBAL_OFFSET_TABLE_"}
+    wanted = (undefined | tentative | KEPT_FOR_MODS) - game_defined - native_defined - HOST_LIBC - STACK_PROBES - \
+        {"_GLOBAL_OFFSET_TABLE_"}
     pinned, stubs, unknown, aliases = {}, [], [], {}
     for name in sorted(wanted):
         address = addresses.get(name)
@@ -1373,13 +1478,32 @@ def main():
         else:
             unknown.append(name)
     # SDK globals that native library ports share with game code.
+    # Upstream names them now (PSDOFSX, POSITION, gDuelEffect_aEntries): any
+    # resident variable the table places, not only a D_8 one; never a function.
     for name in native_undefined - game_defined - native_defined:
-        if name.startswith("D_8") and name in addresses:
+        if name in addresses and (name.startswith("D_8") or name in resident_elf and name not in functions and
+                                  not text[0] <= addresses[name] < text[1]):
             pinned[name] = host_address(addresses[name])
+    # A ported model module has no ELF: a name its C uses that no table
+    # places would be a stub, so it stops the build instead.
+    unplaced = sorted(name for name in unknown
+                      if any(name in module_symbols[module][2] | module_symbols[module][1]
+                             for module in SOURCE_ADDRESSED_MODULES))
+    if unplaced:
+        sys.exit("names the model modules' C uses that no table places (config/pc/guest_addresses.txt, "
+                 "config/pc/model_gate_names.txt): " + ", ".join(unplaced[:20]))
     # Overlay entry points and data live outside the resident image.
     stubs += [name for name in unknown if name in undefined]
+    # Names released SDKs lent code mods that upstream has since renamed or
+    # folded (#520): kept lent for good (config/pc/released_exports.txt), as
+    # an alias of the symbol now at that retail address or pinned there.
+    import released_exports
+    released_aliases, released_pins = released_exports.read(RELEASED_EXPORTS)
+    for name, address in released_pins.items():
+        if name not in game_defined | native_defined | set(pinned):
+            pinned[name] = host_address(address)
     # Some pinned names are functions of a loadable module that the C calls
-    # by name (func_8016AA6C: name entry, in the shared 0x80168000 bank). A
+    # by name (NameEntry_Main: name entry, in the shared 0x80168000 bank). A
     # direct call to a guest address never reaches the indirect-branch
     # thunks, so each of those becomes a host entry that sends its address
     # through their resolver instead, which picks the resident module's
@@ -1399,12 +1523,23 @@ def main():
         if aliases:
             with open(f"{options.build}/aliases.txt", "w") as handle:
                 handle.writelines(f"{PREFIX}{name} {PREFIX}{target}\n" for name, target in sorted(aliases.items()))
+            # One listing of every game object's undefined names, as the
+            # weakening on Linux takes them: an `nm -u` per object (about 550)
+            # cost about a minute of every Windows build. -A puts the object
+            # at the head of each line; C names hold no ':'.
+            undefined = {obj(source): set() for source in game}
+            for line in run([NM, "-A", "-u", *sorted(undefined)]).splitlines():
+                path, _, rest = line.rpartition(":")
+                if path not in undefined:
+                    sys.exit(f"{NM} -A named an object the build does not know: {line}")
+                if rest.split():
+                    undefined[path].add(rest.split()[-1])
             for source in game:
                 # The rename is in place, so the object no longer shows the
                 # names: .aliased keeps them for the next build's alias list
                 # (and so the mod exports), until the object is recompiled.
                 # An object renamed before keeps its earlier names too.
-                hits = {name[len(PREFIX):] for name in run([NM, "-u", obj(source)]).split()} & set(aliases)
+                hits = {name[len(PREFIX):] for name in undefined[obj(source)]} & set(aliases)
                 if hits:
                     if os.path.exists(obj(source) + ".aliased"):
                         with open(obj(source) + ".aliased") as handle:
@@ -1469,11 +1604,17 @@ def main():
                       for kind in ("data", "bss")]
             handle.write(f'    {{"{name}", 0x{bank:08X}u, 0x{identifier:X}u, {", ".join(ranges)}}},\n')
         handle.write(f"}};\nconst unsigned Memories_ModuleCount = {len(shared)};\n")
-    run([CC, *NATIVE_CFLAGS, "-c", f"{options.build}/stubs.c", "-o", f"{options.build}/stubs.o"])
+    run([*COMPILE, *NATIVE_CFLAGS, "-c", f"{options.build}/stubs.c", "-o", f"{options.build}/stubs.o"])
     if A64:
         check_arm_branches([obj(s) for s in game + NATIVE] + [guest_branches])
-    write_mod_exports(options.build, game_defined | native_defined | tentative | set(pinned) | set(branches) | set(stubs),
-                      aliases)
+    lent = game_defined | native_defined | tentative | set(pinned) | set(branches) | set(stubs)
+    # A released name must stay lent: an alias whose symbol this build no
+    # longer has would drop out of the table and fail old mods at load.
+    lost = sorted(f"{name} = {target}" for name, target in released_aliases.items() if target not in lent)
+    if lost:
+        raise SystemExit(f"{RELEASED_EXPORTS}: these symbols are gone, so the released names are not lent:\n  "
+                         + "\n  ".join(lost))
+    write_mod_exports(options.build, lent, {**released_aliases, **aliases})
     version = write_version(options.build, force=not ours)
     output = f"{options.build}/memories-pc"
     if WINDOWS:
@@ -1508,6 +1649,15 @@ def main():
              version, f"{options.build}/section_markers.o", *resources,
              f"{WIN32_DEPS}/sdl/lib/libSDL3.dll.a", "-lopengl32", f"{WIN32_DEPS}/lib/libfreetype.a",
              f"{WIN32_DEPS}/lib/libpng16.a", f"{WIN32_DEPS}/lib/libzs.a", "-ldbghelp", "-lwinhttp", "-lws2_32", "-lwinmm", "-static", "-lpthread"])
+        # Both widths, shipped stripped or not (CI strips only the 32-bit
+        # one): sections adjacent from the headers on, and headers within one
+        # page, so that llvm-strip can never leave a hole before .text.
+        with open(output, "rb") as handle:
+            problems = pe_layout.link_layout_problems(handle.read())
+        if problems:
+            sys.exit(f"{output}: the link's layout would not load once stripped (Windows: not a valid Win32 "
+                     f"application): {'; '.join(problems)}. An output section with nothing in it still takes a "
+                     "header (notes/pc-build.md, \"No empty gated-module sections\")")
         shutil.copy(f"{WIN32_DEPS}/sdl/bin/SDL3.dll", options.build)
     elif ANDROID:
         # The game is libgame.so, linked at ANDROID_GAME_BASE; libmain.so,

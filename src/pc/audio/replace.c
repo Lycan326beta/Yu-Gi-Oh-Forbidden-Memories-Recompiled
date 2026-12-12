@@ -538,7 +538,7 @@ void AudioReplace_MusicLevel(int left, int right, int full)
 static void play_sfx(const Sound *sound, int volume, int pan, int again)
 {
     int left, right, tries, channel = 0;
-    /* The driver's own pan law (func_8004803C): one side falls off
+    /* The driver's own pan law (SD_StartSoundEffectVoice): one side falls off
      * linearly as the sound moves to the other. */
     volume = volume < 0 ? 0 : volume > 255 ? 255 : volume;
     left = right = volume * GAIN_ONE / 255;
@@ -633,7 +633,7 @@ void AudioReplace_Reset(int id)
     music_sound = xa_sound = NULL;
     music_muted = 0;
     xa_mute_on = 0;
-    if (id >= 0) music_start(id & 0xFFFF, 0);
+    if (id >= 0) music_start(id & 0xFFFF, 1); /* traced: a load's restart shows in MEMORIES_TRACE=mods */
     block_clock(0, &previous);
 }
 

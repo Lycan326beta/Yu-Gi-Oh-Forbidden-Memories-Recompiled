@@ -4,7 +4,7 @@
  * game's own code brings it in, makes it talk and blink, changes its face
  * and takes it out.
  *
- * A disc record (WA sector 15182 + id * 50, kept by func_8003A560 in a
+ * A disc record (WA sector 15182 + id * 50, kept by DisplayEffect_UpdateResourceAcquisition in a
  * cache slot) is a 384 x 256 sheet at 8 bits, two rows of 256 colors and a
  * parts bank of 0x800 bytes: a tree of u16 offsets, expression -> piece ->
  * variant -> a stream of (frames, u16 frame) entries (0xFF stops it, which
@@ -45,6 +45,7 @@
 #include "pc/mods/mods.h"
 #include "pc/mods/json.h"
 #include "pc/platform/paths.h"
+#include "pc/platform/loading.h"
 #include "pc/tower/tower.h"
 #include "pc/debug/log.h"
 #include <ctype.h>
@@ -54,7 +55,7 @@
 #include <time.h>
 
 #define CHARACTERS 0x41              /* the campaign's large characters, 1-0x40 */
-/* The side's anchor (func_80039F44: y 0xB2, just under the box's top): a
+/* The side's anchor (DisplayEffect_ResetRecordState: y 0xB2, just under the box's top): a
  * picture stands on it, and one taller than the room above it has its top
  * at the screen's and runs on under the box. */
 #define ANCHOR_Y 0xB2
@@ -848,6 +849,7 @@ void Busts_Make(void)
     clock_t start = clock();
     for (duelist = 1; duelist < count; duelist++) {
         bust = Duelists_Bust(duelist);
+        Loading_Step("Duelist portraits", (unsigned)duelist, (unsigned)count);
         if (bust >= 0 && bust < bust_count && !busts[bust].made) {
             make(&busts[bust]);
             made++;

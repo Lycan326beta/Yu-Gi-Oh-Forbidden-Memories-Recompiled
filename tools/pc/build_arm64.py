@@ -23,14 +23,17 @@ import subprocess
 from pathlib import Path
 
 from build_config import (
+    NOT_LENT_TO_MODS,
     GATED_MODULES,
     MODULE_CONFIG,
     MODULES,
+    SOURCE_ADDRESSED_MODULES,
     TARGETS,
     game_sources,
     native_sources,
 )
 from direct_overlay_bridges import ENTRIES as DIRECT_OVERLAY_ENTRIES
+import model_gate_port
 from direct_overlay_bridges import emit_bridge, validate_signature
 from guest_build import (
     CHECKED_LIBC,
@@ -46,7 +49,77 @@ SOFT_GPU = "src/pc/render/soft_gpu.c"
 # Renderer caches and decoded PNGs never enter 32-bit guest storage.
 # Keep their LP64 pointers and lifetimes on the host, outside the token arena.
 # State restoration may replace guest heaps, but must not free live GL buffers.
-HOST_HEAP_UNITS = {"src/pc/render/texture_pack.c", "src/pc/render/gl_picture.c"}
+# So does a parsed manifest, and the overlap report, which points into manifests:
+# only src/pc reads them, a manifest can be hundreds of megabytes, and neither goes
+# in a save state. So no block that does (any other src/pc allocation) may point
+# into them: such a pointer is stale once a state loads in another session.
+HOST_HEAP_UNITS = {
+    "src/pc/render/texture_pack.c",
+    "src/pc/render/gl_picture.c",
+    "src/pc/mods/json.c",
+    "src/pc/mods/overlap.c",
+    "src/pc/cards/fusion_table.c",
+    # States kept in memory (a replay's checkpoints): the sink a state is
+    # written into and the pages cut from it. They are the player's own copies
+    # of what a state holds, and a block of the guest heap would be in every
+    # state itself.
+    "src/pc/guest/state_io.c",
+    "src/pc/guest/state_pages.c",
+    # The checkpoints of a replay in play: their store, their records and the
+    # lists of them. A load that goes back to one must not roll the list of
+    # checkpoints back with it, which a block of the guest heap would be.
+    # The recorder keeps pointers to these blocks in statics only.
+    "src/pc/debug/replay_seek.c",
+    # ...and the play's files as each checkpoint had them (D4): the listings and
+    # the bytes of the files, which a seek that loads a checkpoint writes back.
+    "src/pc/debug/replay_folders.c",
+    # ...and the pictures the HUD cuts off the disc once and draws every later frame (disc_art.c's DiscArt_Cut: the
+    # font's digits of the replay strip and the out-of-step mark, the rank's plate; box_art.c's replay strip box): a
+    # jump's load must not take them back with the guest heap it restores, and a play from here's first load, its start
+    # state, brings a guest heap from another session. Only this unit and box_art.c allocate and free them.
+    "src/pc/cards/disc_art.c",
+    "src/pc/cards/box_art.c",
+    # A replay's own blocks, which a play from here must keep across its first
+    # load, the start state, saved in another session whose heap tokens meet
+    # them (that load frees or overwrites a block whose token a saved one
+    # meets): the recorder's script, its C and A lines and the header it plays
+    # with (recorder.c), and the pack thread's buffers, which a load on the
+    # game's thread (a recording from here started as the last pack runs, F7,
+    # the start state of a play while a leftover recording is salvaged) could
+    # take from under it: the header it writes (replay_file.c) and the zip
+    # writer's (import.c, whose readers serve Import mod..., the HD pack and a
+    # play's unpacking too). Each unit frees only blocks it allocated, and
+    # hands none to another to free. None allocates as an ordinary session
+    # starts (only for a replay, an import, the HD pack or what one of those
+    # left behind), so the tokens of the blocks every session makes do not
+    # move: no REGIONS_FORMAT change (a state saved before this was not tried).
+    "src/pc/debug/recorder.c",
+    "src/pc/debug/replay_file.c",
+    "src/pc/mods/import.c",
+    # Everything the thread of card_art_cache.c reaches: it runs while the game saves
+    # and loads states, so no block of its may be a region. art.c decodes, resamples
+    # and quantizes there; libpng and zlib are native libraries, not translated.
+    "src/pc/cards/art.c",
+    "src/pc/cards/card_art_cache.c",
+    # Blocks of the session, not of the game, that only this unit's statics point at
+    # (issue #573). A static of src/pc is not in a state, so a load leaves it as it
+    # was; a block of the guest heap is, so a load in another process (a play from
+    # here's start state) freed the block under it whenever a saved block's token met
+    # it. The window's menu layer (overlay_pixels, 1600x720x4 on a phone), the game's
+    # picture, the Mods and controls canvases and the loading screen (sdl.c), which
+    # GL kept reading and the frame kept writing once freed; the menu font's glyphs
+    # (menu.c; Menu_TextBitmap, lent to mods, still takes the guest heap) and the
+    # overlays' (overlay_text.c); the settings and a replay's hold on them
+    # (settings.c: its first block was what moved every later token of a play); the
+    # crash report's text (android_report.c). Each frees only blocks it allocated and
+    # hands none to another to free. They allocate as every session starts, so the
+    # later tokens moved: REGIONS_FORMAT 4.
+    "src/pc/platform/sdl.c",
+    "src/pc/platform/menu.c",
+    "src/pc/text/overlay_text.c",
+    "src/pc/platform/settings.c",
+    "src/pc/platform/android_report.c",
+}
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,9 +148,42 @@ ORDINARY = {
     "src/pc/debug/symbols.c",
 }
 
+# Ordinary code that keeps its guest tokens: the unit goes through the guest
+# pass with "lower": false (guest_ir.cpp keepUnlowered), so its accesses are
+# plain host loads and stores at O2, as an ORDINARY unit's, while its globals
+# are registered just as a lowered unit's are, in the same place in the
+# registration order. Every token handed out after it, and the region table
+# an Android save state records (translated_state_memory.c), stay as they
+# were, so states saved before a unit moved here still load. Its exports and
+# their signatures for mods are unchanged too (though their pointer
+# arguments are now host pointers only, as an ordinary unit's are). Both
+# arm64 translated builds, Android and macOS. A unit belongs here when it
+# holds nothing the pass would have lowered (the pass refuses it: guest
+# pointers and addresses, pointers narrowed to 32 bits, inttoptr, indirect
+# calls, hooks) and every pointer it is handed is a host one
+# (notes/pc-build.md, "Unlowered units").
+UNLOWERED = {
+    # The audio thread's mixer, Spu_Mix: on a Galaxy A22, 7.6% of the app's
+    # cycles on the duel field and 20% in a 3D battle when every access went
+    # through GuestRuntime_ResolveData; 2.9% and 7.4% unlowered.
+    "src/pc/audio/spu.c",
+    # Its reverb, which the mixer runs for every frame.
+    "src/pc/audio/spu_reverb.c",
+}
+
 
 def definitions(ir):
     return set(inspect(ir)["definitions"])
+
+
+def own_variables(ir):
+    """The writable variables an IR module defines (a `global`, not a
+    `constant`, not a declaration)."""
+    return [
+        name
+        for name, modifiers in re.findall(r"^@(\S+) = ((?:\w+ )*)global ", ir, re.M)
+        if "external" not in modifiers.split()
+    ]
 
 
 def replace_names(ir, renames):
@@ -165,6 +271,11 @@ def compile_sources(jobs, ordinary, path_for, cc, flags, game_extra, args):
     failures = [s for s, g, status in emitted if status]
     if failures:
         print("IR failures:", len(failures))
+        # The first few logs' ends: a CI run shows nothing else of them.
+        for source in failures[:5]:
+            log = path_for("logs", source, ".emit.log")
+            if log.exists():
+                print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[:12]))
         print("\n".join(failures))
     return failures
 
@@ -218,6 +329,13 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
         clashes = group_defs[name] & others
         if name in GATED_MODULES:
             clashes |= group_defs[name]
+        if name in SOURCE_ADDRESSED_MODULES:
+            # As build_game32.py: the gate runs the C against the record's own
+            # data in guest memory, and a variable of the module's own would
+            # be host storage the image never sees.
+            variables = [v for source in groups[name] for v in own_variables(raw_text[source])]
+            if variables:
+                raise SystemExit(f"{name}: a gated module with variables of its own: {', '.join(variables[:8])}")
         renames[name] = {symbol: name + "__" + symbol for symbol in clashes}
         for s in groups[name]:
             raw_text[s] = replace_names(raw_text[s], renames[name])
@@ -225,9 +343,9 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
     # as upstream's fixed branch table does. The module's own definitions
     # retain their prefixed names for the gate's native dispatch.
     credits_imports = {
-        "func_801807B0": "Memories_CreditsInit",
-        "func_80180A24": "Memories_CreditsUpdate",
-        "func_80181C4C": "Memories_CreditsLines",
+        "Credits_InitPresentation": "Memories_CreditsInit",
+        "Credits_UpdateLines": "Memories_CreditsUpdate",
+        "Credits_StartLineGroup": "Memories_CreditsLines",
     }
     for group, sources in groups.items():
         if group != "credits":
@@ -244,6 +362,11 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
                     for k, v in address_tables.get(group, {}).items()
                 }
             )
+        if group in SOURCE_ADDRESSED_MODULES:
+            # Upstream's names for resident functions the ported C calls
+            # (model_gate_names.txt): aliases to the port's name below.
+            for symbol, address in model_gate_port.read_names().items():
+                pins.setdefault(symbol, address)
         pin_maps[group] = pins
     pin_maps["native"] = {
         **address_tables["SLUS_014.11"],
@@ -273,6 +396,8 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
     for row in rows:
         row["name"] = host_renames.get(row["name"], row["name"])
     for name, _, identifier, bank in MODULES:
+        if name in SOURCE_ADDRESSED_MODULES:
+            continue  # gated, with no function list of its own
         for row in csv.DictReader(
             (
                 ROOT
@@ -366,6 +491,7 @@ def compile_guest_units(jobs, ordinary, raw_text, pin_maps, path_for, cc, sdk, a
                 routine,
                 game_unit=group != "native",
                 hooks=group != "native" or "/overrides/" in source,
+                lower=source not in UNLOWERED,
             )
         except TranslationError as error:
             path_for("logs", source, ".transform.log").write_text(str(error))
@@ -458,17 +584,11 @@ def generate_function_tables(
         if r["name"] in linked_defs | set(stubs)
     ]
     mapped += [(a, n, 0, 0) for a, n in bridges if n in linked_defs]
-    # The typed effect bridge includes the request header, which already
-    # declares these functions. Do not redeclare them with erased signatures.
+    # The typed effect bridge declares the native control it calls. Do not
+    # redeclare it with an erased signature.
     typed_declarations = (
-        {
-            "DuelEffect_AllocateRequest",
-            "DuelEffect_CreateRequest",
-            "DuelEffect_FindFreeRequest",
-            "DuelEffect_UpdateRequests",
-            "Memories_DuelEffectControl",
-        }
-        if "func_801462B0" in direct_overlay_bridges
+        {"Memories_DuelEffectControl"}
+        if "DuelEffect_DispatchRequest" in direct_overlay_bridges
         else set()
     )
     declarations = "".join(
@@ -533,11 +653,43 @@ def generate_mod_exports(
     exports = {
         name: name
         for name in public_symbols
-        if not name.startswith(("GuestRuntime_RegisterUnit_", "Memories_Unhooked_"))
+        if not name.startswith(("GuestRuntime_RegisterUnit_", "Memories_Unhooked_")) and name not in NOT_LENT_TO_MODS
     }
     exports.update(
         {alias: target for alias, target in aliases.items() if target in linked_defs}
     )
+    # The names released SDKs lent, as build_game32.py keeps them (#520):
+    # each OLD = NEW alias is lent as NEW, which a translated mod reaches
+    # through the same export and pin tables (a function with NEW's
+    # signature, a variable at NEW's address). A NEW that is pinned rather
+    # than defined is lent at its address, under OLD too.
+    import released_exports
+    released_aliases, released_pins = released_exports.read()
+    for name, address in released_pins.items():
+        pin_maps["native"].setdefault(name, address)
+
+    def lent_name(name):
+        """`name` as this build lends it, or None: a module's symbol is
+        lent as module__name and pinned as name (check_mod_abi does the
+        same for declarations)."""
+        short = name.split("__", 1)[1] if "__" in name else None
+        for candidate in (name, short):
+            if candidate and (candidate in exports.values() or candidate in pin_maps["native"]):
+                return candidate
+        return None
+
+    lost = sorted(f"{name} = {target}" for name, target in released_aliases.items() if not lent_name(target))
+    if lost:
+        raise SystemExit(f"{released_exports.PATH}: these symbols are gone, so the released names are not lent:\n  "
+                         + "\n  ".join(lost))
+    for name, target in released_aliases.items():
+        found = lent_name(target)
+        if found in exports.values():
+            exports[name] = found   # the same function or object as NEW
+        elif found in pin_maps["native"]:
+            # Data at a guest address: a translated mod resolves it through
+            # the pin table, so OLD is pinned at NEW's address.
+            pin_maps["native"].setdefault(name, pin_maps["native"][found])
     symbols = sorted(set(exports.values()))
     export_table = "#include <stdint.h>\ntypedef struct { const char *name; void *address; } MemoriesModExport;\n"
     prefix = "" if ANDROID_BIN else "_"  # ELF names have no Mach-O underscore
@@ -573,6 +725,10 @@ def generate_mod_exports(
         for name, signature in inspect(text)["signatures"].items():
             if signature["definition"]:
                 signatures[name] = signature
+    # A released name that stands for a function gets its target's
+    # signature, so a mod built against an old SDK still checks it.
+    signatures = {**signatures, **{name: signatures[target] for name, target in released_aliases.items()
+                                  if target in signatures}}
     (build / "mod_signatures.json").write_text(json.dumps(signatures, indent=2) + "\n")
     return export_object
 
@@ -598,13 +754,25 @@ def write_mod_translation(build, address_tables):
         )
     )
     aliases.update(rand="Mods_ModRand", srand="Mods_ModSrand")
+    # A released name a mod may still use is renamed to what it stands for
+    # now, as build_game32.py's export table lends it (#520).
+    import released_exports
+    released_aliases, released_pins = released_exports.read()
     runtime = sorted(HOST_LIBC | CHECKED_LIBC | {"malloc", "calloc", "realloc", "free"})
+    pins = mod_pins(summary, address_tables.values())
+    for name, address in released_pins.items():
+        pins.setdefault(name, address)
+    for name, target in released_aliases.items():
+        if target in pins:
+            pins.setdefault(name, pins[target])
+        elif "__" in target and target.split("__", 1)[1] in pins:
+            pins.setdefault(name, pins[target.split("__", 1)[1]])
     table = {
         "format": 1,
         "game_fingerprint": (build / "build-fingerprint.txt").read_text().strip(),
-        "aliases": aliases,
+        "aliases": {**released_aliases, **aliases},
         "runtime": {name: "GuestRuntime_" + name for name in runtime},
-        "pins": mod_pins(summary, address_tables.values()),
+        "pins": pins,
         # abs and labs too: a mod is compiled freestanding, where clang
         # calls them instead of expanding them as macOS's builtins.
         "system_math": sorted(SYSTEM_MATH_IMPORTS | {"abs", "labs"}),
@@ -782,6 +950,15 @@ def main():
         ordinary.add("src/pc/compat/gte.c")
         # This adapter already resolves complete guest OT spans explicitly.
         ordinary.add("src/pc/compat/libgs_ot.c")
+    # A misspelt or moved UNLOWERED entry would leave its unit lowered without
+    # a word, and one that is also ordinary would lose its tokens.
+    for source in sorted(UNLOWERED):
+        if not (ROOT / source).is_file():
+            raise SystemExit(f"UNLOWERED: {source} does not exist")
+        if source not in natives:
+            raise SystemExit(f"UNLOWERED: {source} is not one of this target's native units")
+        if source in ordinary or source in ORDINARY:
+            raise SystemExit(f"UNLOWERED: {source} is ordinary too; a unit is one or the other")
     # Local independent runtime helpers must never resolve their own accesses.
     flags = [
         *guest_frontend_flags(sdk),
@@ -808,7 +985,7 @@ def main():
     fingerprint_inputs.extend(
         path
         for path in (ROOT / "src").rglob("*")
-        if path.is_file() and path.suffix in {".c", ".h", ".S"}
+        if path.is_file() and path.suffix in {".c", ".h", ".inc", ".S"}
     )
     fingerprint_inputs.extend(
         path

@@ -1,7 +1,7 @@
 /* Custom artwork for the cards mods add (cards.h, notes/more-cards.md).
  *
  * A card's art record on the disc (7 sectors in WA_MRG.MRG, read by
- * func_80029164) is, in its first 0x3060 bytes:
+ * CardPreview_RequestResourceTransfer) is, in its first 0x3060 bytes:
  *
  *   +0x0000  102 x 96 art, one byte per pixel      (indices 1-255)
  *   +0x2640  its CLUT, 256 BGR555 entries          (entry 0 unused, 0x8000)
@@ -252,6 +252,45 @@ static int nearest(const Weighted *c, const Rgb *palette, const int *by_green, i
     return best;
 }
 
+/* The memory one quantize works in. The cuts used to take a block of their
+ * own each (a malloc per box, a realloc per split), a few hundred allocations
+ * for every picture; where the game's allocator registers each one (the
+ * translated build, whose registry is searched in a line) that was nearly all
+ * of the time a card's picture took. Here the memory comes from a few chunks,
+ * handed out in order and all freed at once. A chunk is the first one's size,
+ * or a request's when that is bigger, so the memory stays near what the cuts
+ * use (a bust's hundred pictures are millions of pixels): a picture of
+ * all-different colors takes four or five chunks of the sixteen. */
+#define ARENA_CHUNKS 16
+
+typedef struct {
+    unsigned char *chunks[ARENA_CHUNKS];
+    int count;
+    size_t used, size;      /* of the last chunk; before the first, the size it is to have */
+} Arena;
+
+static void *arena_get(Arena *arena, size_t bytes)
+{
+    bytes = (bytes + 15u) & ~(size_t)15u;
+    if (!arena->count || bytes > arena->size - arena->used) {
+        size_t size = arena->size;
+        if (size < bytes) size = bytes;
+        if (arena->count == ARENA_CHUNKS) return NULL;
+        arena->chunks[arena->count] = malloc(size);
+        if (!arena->chunks[arena->count]) return NULL;
+        arena->count++;
+        arena->used = 0;
+        arena->size = size;
+    }
+    arena->used += bytes;
+    return arena->chunks[arena->count - 1] + arena->used - bytes;
+}
+
+static void arena_free(Arena *arena)
+{
+    while (arena->count) free(arena->chunks[--arena->count]);
+}
+
 /* Median cut of the pixels to `colors` entries, written to `clut` from
  * entry 1 on, and each pixel's entry to `indices`: the widest box (on one
  * channel) split in two at its median pixel in order of that channel, then
@@ -265,23 +304,27 @@ static int nearest(const Weighted *c, const Rgb *palette, const int *by_green, i
  * (busts.c). */
 static void quantize(const Rgb *pixels, int count, int colors, unsigned short *clut, unsigned char *indices)
 {
-    Rgb *sorted = malloc((size_t)count * sizeof(*sorted)), *spare = malloc((size_t)count * sizeof(*spare)), palette[256];
+    Arena arena = {{NULL}, 0, 0, 0};
+    Rgb *sorted, *spare, palette[256];
     Weighted *unique = NULL, *scratch = NULL;
     unsigned char *entry = NULL, *table = NULL;
     Box boxes[256];
     int box_count = 1, i, k, n = 0, by_green[256];
     boxes[0].colors = NULL;
-    if (!sorted || !spare || count < 1) goto done;
+    if (count < 1) return;
+    /* A chunk holds the two copies of the pixels and some of what follows. */
+    arena.size = (size_t)count * 16;
+    sorted = arena_get(&arena, (size_t)count * sizeof(*sorted));
+    spare = arena_get(&arena, (size_t)count * sizeof(*spare));
+    if (!sorted || !spare) goto done;
     /* The colors, in order, and how many of each. */
     memcpy(sorted, pixels, (size_t)count * sizeof(*sorted));
     sort_pixels(sorted, count, spare);
-    free(sorted);
-    sorted = NULL;
     for (k = 0; k < count; k++) {
         if (!k || spare[k].r != spare[k - 1].r || spare[k].g != spare[k - 1].g || spare[k].b != spare[k - 1].b) n++;
     }
-    unique = malloc((size_t)n * sizeof(*unique));
-    scratch = malloc((size_t)n * sizeof(*scratch));
+    unique = arena_get(&arena, (size_t)n * sizeof(*unique));
+    scratch = arena_get(&arena, (size_t)n * sizeof(*scratch));
     if (!unique || !scratch) goto done;
     for (k = 0, n = 0; k < count; k++) {
         const Rgb *c = &spare[k];
@@ -295,9 +338,7 @@ static void quantize(const Rgb *pixels, int count, int colors, unsigned short *c
         unique[n].count = 1;
         n++;
     }
-    free(spare);
-    spare = NULL;
-    boxes[0].colors = malloc((size_t)n * sizeof(Weighted));
+    boxes[0].colors = arena_get(&arena, (size_t)n * sizeof(Weighted));
     if (!boxes[0].colors) goto done;
     memcpy(boxes[0].colors, unique, (size_t)n * sizeof(Weighted));
     boxes[0].n = n;
@@ -327,7 +368,7 @@ static void quantize(const Rgb *pixels, int count, int colors, unsigned short *c
         part = half - before;                 /* color j's pixels in the first */
         next->n = box->n - j;
         next->count = box->count - half;
-        next->colors = malloc((size_t)next->n * sizeof(Weighted));
+        next->colors = arena_get(&arena, (size_t)next->n * sizeof(Weighted));
         if (!next->colors) break;
         memcpy(next->colors, box->colors + j, (size_t)next->n * sizeof(Weighted));
         if (part) {
@@ -336,11 +377,6 @@ static void quantize(const Rgb *pixels, int count, int colors, unsigned short *c
             box->n = j + 1;
         } else {
             box->n = j;
-        }
-        {   /* The first keeps only its own colors: what the boxes hold stays
-             * about the colors' count, however deep the splits. */
-            Weighted *kept = box->n ? realloc(box->colors, (size_t)box->n * sizeof(Weighted)) : NULL;
-            if (kept) box->colors = kept;
         }
         box->count = half;
         measure(box);
@@ -371,7 +407,7 @@ static void quantize(const Rgb *pixels, int count, int colors, unsigned short *c
         for (k = i; k > 0 && palette[by_green[k - 1]].g > palette[v].g; k--) by_green[k] = by_green[k - 1];
         by_green[k] = v;
     }
-    entry = malloc((size_t)n);
+    entry = arena_get(&arena, (size_t)n);
     if (!entry) goto done;
     for (k = 0; k < n; k++)
         entry[k] = (unsigned char)(nearest(&unique[k], palette, by_green, box_count, k ? entry[k - 1] - 1 : 0) + 1);
@@ -394,12 +430,7 @@ static void quantize(const Rgb *pixels, int count, int colors, unsigned short *c
         }
     }
 done:
-    for (i = 0; i < box_count; i++) free(boxes[i].colors);
-    free(sorted);
-    free(spare);
-    free(unique);
-    free(scratch);
-    free(entry);
+    arena_free(&arena);
     free(table);
 }
 
@@ -412,7 +443,11 @@ static void put_clut(unsigned char *out, const unsigned short *clut, int entries
     }
 }
 
-static int image_into(const char *path, unsigned char *record, int thumbnail_only, char *why, size_t why_size)
+static int holes_into(const char *path, unsigned char *record);
+static int thumbnail_holes_into(const char *path, unsigned char *record);
+
+static int image_into(const char *path, unsigned char *record, int thumbnail_only, int see_through, char *why,
+                      size_t why_size)
 {
     int width, height;
     Rgb *source = load_png(path, &width, &height), *art;
@@ -423,14 +458,18 @@ static int image_into(const char *path, unsigned char *record, int thumbnail_onl
     }
     art = malloc(CARD_ART_WIDTH * CARD_ART_HEIGHT * sizeof(*art));
     if (!art) { free(source); return 0; }
-    if (!thumbnail_only) {
+    /* With `see_through` (the card's "art_transparent"), a picture with see-through parts (a full art card's
+     * cut-out, where the frame behind shows) keeps them; any other picture is made over black, as it always was. */
+    if (!thumbnail_only && !(see_through && holes_into(path, record))) {
         resample(source, width, height, art, CARD_ART_WIDTH, CARD_ART_HEIGHT);
         quantize(art, CARD_ART_WIDTH * CARD_ART_HEIGHT, 255, clut, record + CARD_ART_PIXELS);
         put_clut(record + CARD_ART_CLUT, clut, 256);
     }
-    resample(source, width, height, art, CARD_THUMB_WIDTH, CARD_THUMB_HEIGHT);
-    quantize(art, CARD_THUMB_WIDTH * CARD_THUMB_HEIGHT, 63, clut, record + CARD_THUMB_PIXELS);
-    put_clut(record + CARD_THUMB_CLUT, clut, 64);
+    if (!(see_through && thumbnail_holes_into(path, record))) {
+        resample(source, width, height, art, CARD_THUMB_WIDTH, CARD_THUMB_HEIGHT);
+        quantize(art, CARD_THUMB_WIDTH * CARD_THUMB_HEIGHT, 63, clut, record + CARD_THUMB_PIXELS);
+        put_clut(record + CARD_THUMB_CLUT, clut, 64);
+    }
     free(art);
     free(source);
     return 1;
@@ -438,12 +477,22 @@ static int image_into(const char *path, unsigned char *record, int thumbnail_onl
 
 int CardArt_FromImage(const char *path, unsigned char *record, char *why, size_t why_size)
 {
-    return image_into(path, record, 0, why, why_size);
+    return image_into(path, record, 0, 0, why, why_size);
+}
+
+int CardArt_FromImageSeeThrough(const char *path, unsigned char *record, char *why, size_t why_size)
+{
+    return image_into(path, record, 0, 1, why, why_size);
 }
 
 int CardArt_ThumbnailFromImage(const char *path, unsigned char *record, char *why, size_t why_size)
 {
-    return image_into(path, record, 1, why, why_size);
+    return image_into(path, record, 1, 0, why, why_size);
+}
+
+int CardArt_ThumbnailFromImageSeeThrough(const char *path, unsigned char *record, char *why, size_t why_size)
+{
+    return image_into(path, record, 1, 1, why, why_size);
 }
 
 /* Like load_png, but keeps the PNG's own alpha instead of flattening it
@@ -528,46 +577,101 @@ static void resample_alpha(const unsigned char *source, int sw, int sh, unsigned
 
 #define FIELD_ART_ALPHA_CUTOFF 128
 
+/* The 102x96 picture of `record` from `source` (with its `alpha`), a texel under FIELD_ART_ALPHA_CUTOFF alpha
+ * see-through: index 0, never quantize's own output (every real pixel is 1-255), its CLUT entry the PS1's own
+ * transparent color, 0x0000 (to555's own comment) -- unlike quantize's own default for it, 0x8000, opaque black,
+ * since index 0 never reaches a real pixel anywhere else a card's art is drawn. */
+static int record_with_holes(const Rgb *source, const unsigned char *alpha, int width, int height, int w, int h,
+                              int colors, unsigned char *pixels, unsigned char *clut_out, int entries)
+{
+    int i;
+    Rgb *art = malloc((size_t)w * h * sizeof(*art));
+    unsigned char *art_alpha = malloc((size_t)w * h);
+    unsigned short clut[256];
+
+    if (!art || !art_alpha) {
+        free(art);
+        free(art_alpha);
+        return 0;
+    }
+    resample(source, width, height, art, w, h);
+    resample_alpha(alpha, width, height, art_alpha, w, h);
+    quantize(art, w * h, colors, clut, pixels);
+    clut[0] = 0;
+    for (i = 0; i < w * h; i++) {
+        if (art_alpha[i] < FIELD_ART_ALPHA_CUTOFF) pixels[i] = 0;
+    }
+    put_clut(clut_out, clut, entries);
+    free(art);
+    free(art_alpha);
+    return 1;
+}
+
+static int art_with_holes(const Rgb *source, const unsigned char *alpha, int width, int height, unsigned char *record)
+{
+    return record_with_holes(source, alpha, width, height, CARD_ART_WIDTH, CARD_ART_HEIGHT, 255,
+                             record + CARD_ART_PIXELS, record + CARD_ART_CLUT, 256);
+}
+
 int CardArt_FieldArtFromImage(const char *path, unsigned char *record, char *why, size_t why_size)
 {
-    int width, height, i;
+    int width, height, ok;
     unsigned char *alpha;
-    Rgb *source = load_png_rgba(path, &width, &height, &alpha), *art;
-    unsigned char *art_alpha;
-    unsigned short clut[256];
+    Rgb *source = load_png_rgba(path, &width, &height, &alpha);
 
     if (!source) {
         snprintf(why, why_size, "%s is not a PNG it could read", path);
         return 0;
     }
-    art = malloc(CARD_ART_WIDTH * CARD_ART_HEIGHT * sizeof(*art));
-    art_alpha = malloc(CARD_ART_WIDTH * CARD_ART_HEIGHT);
-    if (!art || !art_alpha) {
-        free(source);
-        free(alpha);
-        free(art);
-        free(art_alpha);
-        return 0;
-    }
-    resample(source, width, height, art, CARD_ART_WIDTH, CARD_ART_HEIGHT);
-    resample_alpha(alpha, width, height, art_alpha, CARD_ART_WIDTH, CARD_ART_HEIGHT);
-    quantize(art, CARD_ART_WIDTH * CARD_ART_HEIGHT, 255, clut, record + CARD_ART_PIXELS);
-    /* A texel this transparent is written as index 0 (never quantize's own
-     * output: every real pixel is 1-255), and its CLUT entry set to the
-     * PS1's own transparent color, 0x0000 (to555's own comment) -- unlike
-     * quantize's own default for it, 0x8000, opaque black, since index 0
-     * never reaches a real pixel anywhere else a card's art is drawn. */
-    clut[0] = 0;
-    for (i = 0; i < CARD_ART_WIDTH * CARD_ART_HEIGHT; i++) {
-        if (art_alpha[i] < FIELD_ART_ALPHA_CUTOFF) record[CARD_ART_PIXELS + i] = 0;
-    }
-    put_clut(record + CARD_ART_CLUT, clut, 256);
-
+    ok = art_with_holes(source, alpha, width, height, record);
     free(source);
     free(alpha);
-    free(art);
-    free(art_alpha);
-    return 1;
+    return ok;
+}
+
+int CardArt_HasHoles(const char *path)
+{
+    int width, height, i, holes = 0;
+    unsigned char *alpha;
+    Rgb *source = load_png_rgba(path, &width, &height, &alpha);
+
+    if (!source) return 0;
+    for (i = 0; i < width * height && !holes; i++) holes = alpha[i] < FIELD_ART_ALPHA_CUTOFF;
+    free(source);
+    free(alpha);
+    return holes;
+}
+
+/* The small picture of a card (40x32, 63 colors) with see-through parts: the same, for the picture the hand shows. */
+static int thumbnail_holes_into(const char *path, unsigned char *record)
+{
+    int width, height, i, holes = 0;
+    unsigned char *alpha;
+    Rgb *source = load_png_rgba(path, &width, &height, &alpha);
+
+    if (!source) return 0;
+    for (i = 0; i < width * height && !holes; i++) holes = alpha[i] < FIELD_ART_ALPHA_CUTOFF;
+    if (holes) holes = record_with_holes(source, alpha, width, height, CARD_THUMB_WIDTH, CARD_THUMB_HEIGHT, 63,
+                                         record + CARD_THUMB_PIXELS, record + CARD_THUMB_CLUT, 64);
+    free(source);
+    free(alpha);
+    return holes;
+}
+
+/* A card's own picture with see-through parts: 1 when it has any (and `record` is made from it), 0 when it
+ * has none or cannot be read (the picture is made as every one is, over black). */
+static int holes_into(const char *path, unsigned char *record)
+{
+    int width, height, i, holes = 0;
+    unsigned char *alpha;
+    Rgb *source = load_png_rgba(path, &width, &height, &alpha);
+
+    if (!source) return 0;
+    for (i = 0; i < width * height && !holes; i++) holes = alpha[i] < FIELD_ART_ALPHA_CUTOFF;
+    if (holes) holes = art_with_holes(source, alpha, width, height, record);
+    free(source);
+    free(alpha);
+    return holes;
 }
 
 /* A Free Duel portrait record: the 48x48 image at 8 bits a pixel, then its
@@ -720,23 +824,19 @@ int CardArt_Crop(const char *path, int w, int h, int *x, int *y, int *cw, int *c
     return 1;
 }
 
-/* A PNG stretched to `w` x `h`, each texel the average of the pixels under
- * it: a texel under half covered is clear (0 in `indices`), the others 1,
- * their colors appended to `opaque` from `*count` on. */
-static int sample_indexed(const char *path, int w, int h, unsigned char *indices, Rgb *opaque, int *count,
-                          char *why, size_t why_size)
+/* A PNG's pixels, RGBA; NULL (and `why`) when it cannot be read. */
+static unsigned char *read_rgba(const char *path, int *sw, int *sh, char *why, size_t why_size)
 {
     png_image image;
     FILE *file;
     unsigned char *rgba;
-    int x, y, sw, sh;
     memset(&image, 0, sizeof(image));
     image.version = PNG_IMAGE_VERSION;
     file = fopen(path, "rb");
     if (!file || !png_image_begin_read_from_stdio(&image, file)) {
         if (file) fclose(file);
         snprintf(why, why_size, "%s is not a PNG it could read", path);
-        return 0;
+        return NULL;
     }
     image.format = PNG_FORMAT_RGBA;
     rgba = malloc(PNG_IMAGE_SIZE(image));
@@ -745,20 +845,31 @@ static int sample_indexed(const char *path, int w, int h, unsigned char *indices
         fclose(file);
         png_image_free(&image);
         snprintf(why, why_size, "%s is not a PNG it could read", path);
-        return 0;
+        return NULL;
     }
     fclose(file);
-    sw = (int)image.width;
-    sh = (int)image.height;
+    *sw = (int)image.width;
+    *sh = (int)image.height;
     png_image_free(&image);
+    return rgba;
+}
+
+/* The rows `ry` to `ry + rh` of a picture `sw` across stretched to `w` x
+ * `h`, each texel the average of the pixels under it: a texel under half
+ * covered is clear (0 in `indices`), the others 1, their colors appended to
+ * `opaque` from `*count` on. */
+static void sample_rows(const unsigned char *rgba, int sw, int ry, int rh, int w, int h, unsigned char *indices,
+                        Rgb *opaque, int *count)
+{
+    int x, y;
     for (y = 0; y < h; y++) {
-        int top = (int)((long)sh * y / h), bottom = (int)((long)sh * (y + 1) / h);
+        int top = ry + (int)((long)rh * y / h), bottom = ry + (int)((long)rh * (y + 1) / h);
         if (bottom <= top) bottom = top + 1;
         for (x = 0; x < w; x++) {
             int left = (int)((long)sw * x / w), right = (int)((long)sw * (x + 1) / w), sx, sy;
             unsigned long r = 0, g = 0, b = 0, a = 0, n = 0;
             if (right <= left) right = left + 1;
-            for (sy = top; sy < bottom && sy < sh; sy++) {
+            for (sy = top; sy < bottom && sy < ry + rh; sy++) {
                 for (sx = left; sx < right && sx < sw; sx++) {
                     const unsigned char *p = rgba + ((size_t)sy * sw + sx) * 4;
                     r += p[0] * p[3]; g += p[1] * p[3]; b += p[2] * p[3]; a += p[3]; n++;
@@ -775,8 +886,62 @@ static int sample_indexed(const char *path, int w, int h, unsigned char *indices
             (*count)++;
         }
     }
+}
+
+/* A PNG stretched to `w` x `h`, as sample_rows. */
+static int sample_indexed(const char *path, int w, int h, unsigned char *indices, Rgb *opaque, int *count,
+                          char *why, size_t why_size)
+{
+    int sw, sh;
+    unsigned char *rgba = read_rgba(path, &sw, &sh, why, why_size);
+    if (!rgba) return 0;
+    sample_rows(rgba, sw, 0, sh, w, h, indices, opaque, count);
     free(rgba);
     return 1;
+}
+
+/* `count` colors as a palette of their own when there are no more than
+ * `colors` different ones: each its own entry from 1 on, exactly, where
+ * the median cut would part and average them by how many pixels have each.
+ * 0 when there are more. */
+static int exact_palette(const Rgb *pixels, int count, int colors, unsigned short *clut, unsigned char *indices)
+{
+    unsigned char *entry = calloc((size_t)1 << 24, 1);
+    int k, used = 0;
+    if (!entry) return 0;
+    for (k = 0; k < count; k++) {
+        size_t key = (size_t)pixels[k].r << 16 | (size_t)pixels[k].g << 8 | pixels[k].b;
+        if (!entry[key]) {
+            if (used == colors) {
+                free(entry);
+                return 0;
+            }
+            entry[key] = (unsigned char)++used;
+            clut[used] = to555(pixels[k].r, pixels[k].g, pixels[k].b);
+        }
+        indices[k] = entry[key];
+    }
+    for (k = used + 1; k <= colors; k++) clut[k] = 0x8000;
+    free(entry);
+    return 1;
+}
+
+/* The opaque texels of `count` pictures numbered by one palette: `opaque`
+ * their colors in order, each picture's texels 1 where opaque. `exact`:
+ * their own colors when they are few enough (exact_palette). */
+static void number_texels(const Rgb *opaque, int opaque_count, int count, int w, int h, unsigned char *const *indices,
+                          unsigned char *opaque_indices, unsigned short *clut, int exact)
+{
+    int i, x, k;
+    memset(clut, 0, 256 * sizeof(*clut));
+    if (opaque_count && !(exact && exact_palette(opaque, opaque_count, 255, clut, opaque_indices)))
+        quantize(opaque, opaque_count, 255, clut, opaque_indices);
+    clut[0] = 0x0000;
+    for (k = 0, i = 0; i < count; i++) {
+        for (x = 0; x < w * h; x++) {
+            if (indices[i][x]) indices[i][x] = opaque_indices[k++];
+        }
+    }
 }
 
 /* A PNG with see-through parts as 8-bit texels (title_images.c): stretched
@@ -794,7 +959,7 @@ int CardArt_IndexedImages(const char *const *paths, int count, int w, int h, uns
 {
     Rgb *opaque;
     unsigned char *opaque_indices;
-    int x, i, opaque_count = 0, k;
+    int i, opaque_count = 0;
     opaque = malloc((size_t)w * h * (size_t)count * sizeof(*opaque));
     opaque_indices = malloc((size_t)w * h * (size_t)count);
     if (!opaque || !opaque_indices) {
@@ -810,14 +975,35 @@ int CardArt_IndexedImages(const char *const *paths, int count, int w, int h, uns
             return 0;
         }
     }
-    memset(clut, 0, 256 * sizeof(*clut));
-    if (opaque_count) quantize(opaque, opaque_count, 255, clut, opaque_indices);
-    clut[0] = 0x0000;
-    for (k = 0, i = 0; i < count; i++) {
-        for (x = 0; x < w * h; x++) {
-            if (indices[i][x]) indices[i][x] = opaque_indices[k++];
-        }
+    number_texels(opaque, opaque_count, count, w, h, indices, opaque_indices, clut, 0);
+    free(opaque);
+    free(opaque_indices);
+    return 1;
+}
+
+int CardArt_IndexedSheet(const char *path, int count, int w, int h, unsigned char *const *indices,
+                         unsigned short *clut, char *why, size_t why_size)
+{
+    Rgb *opaque;
+    unsigned char *opaque_indices, *rgba;
+    int i, sw, sh, opaque_count = 0;
+    rgba = read_rgba(path, &sw, &sh, why, why_size);
+    if (!rgba) return 0;
+    opaque = malloc((size_t)w * h * (size_t)count * sizeof(*opaque));
+    opaque_indices = malloc((size_t)w * h * (size_t)count);
+    if (!opaque || !opaque_indices || count < 1 || sh < count) {
+        free(rgba);
+        free(opaque);
+        free(opaque_indices);
+        snprintf(why, why_size, "out of memory for %s", path);
+        return 0;
     }
+    for (i = 0; i < count; i++) {
+        int top = (int)((long)sh * i / count), bottom = (int)((long)sh * (i + 1) / count);
+        sample_rows(rgba, sw, top, bottom - top, w, h, indices[i], opaque, &opaque_count);
+    }
+    free(rgba);
+    number_texels(opaque, opaque_count, count, w, h, indices, opaque_indices, clut, 1);
     free(opaque);
     free(opaque_indices);
     return 1;

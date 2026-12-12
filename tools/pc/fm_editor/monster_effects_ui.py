@@ -577,7 +577,7 @@ class EffectDialog(FormDialog):
         line("each_attribute", "Counting attribute", self.choice(body, "each_attribute", self.attribute_names(),
                                                                  self.attribute_icon))
 
-        # Modifiers field sits right on top of conditions (API 19)
+        # Modifiers field sits right on top of conditions (API 34)
         line("modifier", "Modifiers", ttk.Combobox(body, textvariable=self.vars["modifier"],
                                                    values=list(fx.MODIFIER_LABELS), state="readonly", width=48))
         line("modifier_reset", "Resets", ttk.Combobox(body, textvariable=self.vars["modifier_reset"],
@@ -596,7 +596,7 @@ class EffectDialog(FormDialog):
         line("attacker_level", "Attacker level", ttk.Spinbox(body, textvariable=self.vars["attacker_level"], from_=0, to=12,
                                                                 increment=1, width=12))
 
-        # Conditions section (API 19)
+        # Conditions section (API 34)
         self.cond_frame = ttk.LabelFrame(body, text="Conditions (optional)", padding=6)
         self.cond_frame.columnconfigure(0, weight=1)
         c_frame, self.cond_tree = scrolled_tree(self.cond_frame, [("type", "Type"), ("details", "Condition")], [160, 460], 3, horizontal=True)

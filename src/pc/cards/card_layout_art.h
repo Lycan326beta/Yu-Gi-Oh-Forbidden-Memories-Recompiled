@@ -34,7 +34,7 @@ int CardLayoutArt_FrameTile(int col, int row, int *tpage, int *clut, int *w, int
 int CardLayoutArt_HandFrameCell(int card_id, int *tpage, int *u, int *v, int *clut, int *w, int *h);
 
 /* The current style's optional 52x60 texture for the 3D duel-field card
- * quad (func_80015EF4's POLY_GT4; card_layout.h's CardLayout_FieldFramePath).
+ * quad (Duel_RenderFieldCard3D's POLY_GT4; card_layout.h's CardLayout_FieldFramePath).
  * 0 leaves retail's Cards_FrameColor palette-row recolor in place. */
 int CardLayoutArt_FieldFrameCell(int card_id, int *tpage, int *u, int *v, int *clut, int *w, int *h);
 
@@ -76,6 +76,9 @@ int CardLayoutArt_DigitCell(int digit, int dim, int *tpage, int *u, int *v, int 
 /* The current style's optional static ATK (dfd = 0) or DFD (dfd != 0)
  * label, read from card_layout.h's CardLayout_StatLabel. */
 int CardLayoutArt_StatLabelCell(int dfd, int *tpage, int *u, int *v, int *clut, int *w, int *h);
+
+/* The current style's own level star, read from card_layout.h's CardLayout_StarImage. */
+int CardLayoutArt_StarCell(int *tpage, int *u, int *v, int *clut, int *w, int *h);
 
 /* `kind`'s (card_constants.h's CARD_TYPE_MAGIC..CARD_TYPE_EQUIP) optional
  * replacement "[Trap Card]"-style caption, read from card_layout.h's

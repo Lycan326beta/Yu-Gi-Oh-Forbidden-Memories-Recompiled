@@ -34,13 +34,17 @@ void PackShop_Update(int state);
 int PackShop_Decoration(unsigned char *object);
 
 /* Text_Resolve: the screen's own text by id, and string 226 with △PACKS.
- * NULL for any other. */
+ * NULL for any other. Its own ids are past the port's other strings
+ * (translation.c checks that no two share one), clear of the disc's. */
+#define PACK_SHOP_NAME_TEXT_ID 0xFFF0
+#define PACK_SHOP_MESSAGE_TEXT_ID 0xFFF1
+#define PACK_SHOP_CONFIRM_TEXT_ID 0xFFF2
 const unsigned char *PackShop_Text(int id);
 /* Text_Retarget: a jump from the screen's own text (its menu's answer)
  * ends it; NULL for a stream that is not this module's. */
 unsigned char *PackShop_Retarget(const unsigned char *cursor);
 
-/* "image_style": "full" (notes/card-packs.md). func_80028B08, which draws the
+/* "image_style": "full" (notes/card-packs.md). CardPreview_DrawDetailPanel, which draws the
  * card view's art and plates: while the big card shows such a pack, 1 and
  * its picture, drawn at (x, y) of the card's frame, width x height texels
  * from (u, v) of 8-bit page `tpage` through the palette at VRAM (clut_x,

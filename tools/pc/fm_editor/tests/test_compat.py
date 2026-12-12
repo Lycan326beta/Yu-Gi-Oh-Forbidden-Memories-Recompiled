@@ -245,18 +245,123 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual((api, len(reasons)), (18, 2))
         self.assertIn("newer than v0.3.0", compat.release_text(18))
 
-    def test_api_19(self):
-        """Battle immunity, piercing and conditions: a game of API 18 notes the
+    def test_api_34_battle_effects(self):
+        """Battle immunity, piercing and conditions: an older game notes the
         unknown "do" and drops the effect, and plays conditions as if absent."""
         effect = lambda **keys: {"cards": [{"replace": 1, "monster_effects": [{"when": "face_up", **keys}]}]}  # noqa: E731
         for value in (effect(do="battle_immunity"), effect(do="piercing"),
                       effect(do="boost", attack=100, conditions=[{"type": "lower_lp"}])):
             with self.subTest(value=value):
-                self.assertEqual(self.needs(value), 19)
+                self.assertEqual(self.needs(value), 34)
         self.assertEqual(self.needs(effect(do="boost", attack=100)), 10)
-        # Keys/actions the game does not read ("piercing_damage", singular "condition") do not bump to 19
+        # Keys/actions the game does not read ("piercing_damage", singular "condition") do not bump to 34
         self.assertEqual(self.needs(effect(do="piercing_damage")), 10)
         self.assertEqual(self.needs(effect(do="boost", attack=100, condition={"type": "lower_lp"})), 10)
+
+    def test_api_25(self):
+        """An ATK/DFD caption picture on a style that keeps retail's frame: a
+        game of API 24 draws it only on a full-bleed frame and leaves retail's
+        caption, so the mod would show retail's DFD where it asks for HP."""
+        def layout(**style):
+            return {"card_layout": {"frame_styles": {"s": {"hand_color": "gold", **style}}}}
+        label = {"image": "hp.png", "x": 12, "y": 184}
+        for value in (layout(dfd_label=label), layout(atk_label=label),
+                      layout(image="a.png", full_bleed=False, dfd_label=label),
+                      layout(image="", dfd_label=label)):
+            with self.subTest(value=value):
+                api, reasons = compat.required(value)
+                self.assertEqual(api, 25)
+                self.assertIn("keeps retail's frame", reasons[0])
+        # On a frame of the style's own the picture is API 18's, as before.
+        for value in (layout(image="a.png", dfd_label=label),
+                      layout(image="a.png", full_bleed=True, atk_label=label),
+                      layout(full_bleed=True, dfd_label=label)):
+            with self.subTest(value=value):
+                self.assertEqual(self.needs(value), 18)
+        # A caption with no picture of its own (a move, a hide) draws nothing new.
+        for value in (layout(dfd_label={"x": 12, "y": 184}), layout(atk_label={"hide": True}),
+                      layout(dfd_label={"image": ""}), layout(dfd_label="hp.png")):
+            with self.subTest(value=value):
+                self.assertEqual(self.needs(value), 18)
+        self.assertEqual(self.needs({"card_layout": {"atk_label": label}}), 18)   # not read by the game
+        # The game reads "full_bleed" with Json_Bool: a number is a bool (0 false), another value says nothing.
+        self.assertEqual(self.needs(layout(image="a.png", full_bleed=0, dfd_label=label)), 25)
+        self.assertEqual(self.needs(layout(image="a.png", full_bleed=0.0, dfd_label=label)), 25)
+        self.assertEqual(self.needs(layout(full_bleed=1, dfd_label=label)), 18)
+        self.assertEqual(self.needs(layout(image="a.png", full_bleed=2.5, dfd_label=label)), 18)
+        self.assertEqual(self.needs(layout(image="a.png", full_bleed="no", dfd_label=label)), 18)
+        self.assertEqual(self.needs(layout(full_bleed=None, dfd_label=label)), 25)
+        self.assertIn("newer than v0.3.0", compat.release_text(25))
+
+    def test_api_25_digits(self):
+        """A digit strip on a style that keeps retail's frame, the style's own
+        or the layout's shared one: a game of API 24 draws a strip only on a
+        full-bleed frame and keeps retail's digits."""
+        strip = {"image": "d.png", "width": 10, "height": 12}
+        def layout(shared=None, **style):
+            value = {"frame_styles": {"s": {"hand_color": "gold", **style}}}
+            if shared is not None:
+                value["digits"] = shared
+            return {"card_layout": value}
+        for value in (layout(digits=strip), layout(shared=strip), layout(image="a.png", full_bleed=False, digits=strip)):
+            with self.subTest(value=value):
+                api, reasons = compat.required(value)
+                self.assertEqual(api, 25)
+                self.assertIn("\"digits\" strip", reasons[0])
+        # A frame of the style's own, a strip with no picture, or a style
+        # whose own "digits" hides the shared one (layout_part): nothing new.
+        for value in (layout(image="a.png", digits=strip), layout(shared=strip, image="a.png"),
+                      layout(digits={"atk": {"x": 90}}), layout(shared=strip, digits={"width": 8}),
+                      layout(shared=strip, digits=None)):
+            with self.subTest(value=value):
+                self.assertLess(self.needs(value), 25)
+
+    def test_api_26_variants(self):
+        """A card's variant keys (notes/more-cards.md, "Variants"): a game of
+        API 25 would read the copy as an ordinary one that takes its base's
+        place in an even share, or not at all."""
+        for entry in ({"copy": 1, "id": "a", "variant_permille": 50},
+                      {"copy": 1, "id": "a", "variant_permille": 50, "variant_label": "Rainbow foil"},
+                      {"copy": 1, "id": "a", "variant_label": "Rainbow foil"}):
+            with self.subTest(entry=entry):
+                self.assertEqual(self.needs({"cards": [entry]}), 26)
+        self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a", "drops": False}]}), 0)
+        self.assertIn("newer than v0.3.0", compat.release_text(26))
+
+    def test_api_27_frame_looks(self):
+        """The richer parts of a frame style, and a see-through picture (notes/modding.md, "Frame styles"): a game
+        of API 26 would ignore them and draw the plain card."""
+        strip = {"image": "d.png", "atk": {"color": {"g": 96}}}
+        for style in ({"game_frame": True}, {"parts_over_art": True}, {"stars": {"image": "s.png"}},
+                      {"atk_label": {"color": {"r": 255}}}, {"digits": strip},
+                      {"digits": {"image": "d.png"}, "def": {"color": {"r": 9}}}):
+            with self.subTest(style=style):
+                self.assertEqual(self.needs({"card_layout": {"frame_styles": {"a": style}}}), 27)
+        for layout in ({"stars": {"image": "s.png"}}, {"dfd_label": {"color": {"b": 32}}}, {"digits": strip}):
+            with self.subTest(layout=layout):
+                self.assertEqual(self.needs({"card_layout": layout}), 27)
+        # A color on the game's own numbers (no strip) was read before 27; an empty star picture is none.
+        self.assertLess(self.needs({"card_layout": {"atk": {"color": {"r": 1}}}}), 27)
+        self.assertLess(self.needs({"card_layout": {"digits": {"atk": {"color": {"r": 1}}}}}), 27)
+        self.assertLess(self.needs({"card_layout": {"stars": {"image": ""}}}), 27)
+        self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a", "art_transparent": True}]}), 27)
+        self.assertEqual(self.needs({"card_layout": {"frame_styles": {"a": {"stars": {"width": 9}}}}}), 18)
+
+    def test_api_31_variant_of_a_mod_card(self):
+        """A variant's "copy" naming a card a mod added by its identity (notes/more-cards.md, "Variants"): a game of
+        API 26 notes that a variant must copy a retail card and makes an ordinary copy, or none."""
+        for copy in ("mod-id:key", "mod-id:key:2"):
+            with self.subTest(copy=copy):
+                self.assertEqual(self.needs({"cards": [{"copy": copy, "id": "a", "variant_permille": 50}]}), 31)
+        # A retail card, by name or number, is API 26's as before; no chance is no variant.
+        self.assertEqual(self.needs({"cards": [{"copy": "Dark Magician", "id": "a", "variant_permille": 50}]}), 26)
+        self.assertEqual(self.needs({"cards": [{"copy": 35, "id": "a", "variant_permille": 50}]}), 26)
+        self.assertEqual(self.needs({"cards": [{"copy": "mod-id:key", "id": "a"}]}), 0)
+
+    def test_api_32_finish(self):
+        """A card's foil finish (notes/more-cards.md): a game of API 31 would draw the plain card."""
+        self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a", "finish": "royal"}]}), 32)
+        self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a"}]}), 0)
 
     def test_reasons_are_the_highest_apis(self):
         api, reasons = compat.required({"card_text_colors": {}, "ui": {}, "limits": {"swords_turns": 5}})

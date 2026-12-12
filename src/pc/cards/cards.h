@@ -24,6 +24,7 @@
 #include "game/card_constants.h"
 struct MonsterEffect;
 struct MonsterEffectEx;
+struct MemoriesState;
 
 /* The number of cards this run has: CARD_COUNT without a card mod. */
 extern int gCard_nCount;
@@ -156,7 +157,7 @@ const char *Cards_TypeName(int type);
  * assets rather than becoming global replacements. */
 const char *Cards_TypeIcon(int type);
 /* A mod's own name for the type, glyph-encoded (0xFF-terminated) for the
- * card view's text stream (func_80037DA4): a custom type's, or a retail
+ * card view's text stream (Text_ExpandSelectedCardInfo): a custom type's, or a retail
  * type's a mod renamed. NULL where the disc's own spelling stands.
  * Cards_TypeName's UTF-8 is not the game's own glyph codes. */
 const unsigned char *Cards_TypeNameText(int type);
@@ -216,7 +217,7 @@ void Cards_MarkSeen(int id);
  * Library, as it opens, should lay `id` out as a seen card although it has
  * never been seen. The Library shows it with its art, name, stats and text,
  * but does not count it in its "seen/total" heading, and no seen mark, trunk
- * byte or other save byte is written for it (func_8002BFCC). */
+ * byte or other save byte is written for it (Library_InitializeScreen). */
 int Cards_LibraryPlaceholder(int id);
 
 /* A card's own name, in the game's glyph codes and ending in 0xFF, or NULL
@@ -249,9 +250,26 @@ int Cards_NoteTag(int id, const char *key, char *out, size_t size);
 int Cards_OwnPassword(int id, unsigned *password);
 
 /* A card's own artwork over its base's, as the game loads it: the art record
- * func_80029164 read (the picture, the title plate, the thumbnail), and the
+ * CardPreview_RequestResourceTransfer read (the picture, the title plate, the thumbnail), and the
  * 0x580-byte thumbnail block the duel copies for the hand and field. */
 void Cards_PatchArtRecord(int id, unsigned char *record);
+/* Before a read of a card's art record is asked of the disc: the record's picture and
+ * plate, made or read here, where the game runs. A patch comes when the disc delivers, and
+ * that is in an interrupt with MEMORIES_CLOCK=interrupt, where only what memory holds
+ * can be used: without this the card would show its base's art once. */
+void Cards_PrepareArt(int id);
+/* A duel's cards (its two decks, the moment they are known): their art is made next
+ * (card_art_cache.h), so that the game has less to wait for when it copies the decks'
+ * thumbnails (Cards_PatchThumbnail). */
+#define CARDS_ART_AHEAD 80
+void Cards_ArtAhead(const unsigned short *ids, int count);
+/* The cards whose own art went out last, when some PNG is bigger than the console's
+ * picture (oldest first; the count), for a state to keep; and, as a state loads, the
+ * list it kept: each not seen in this run yet is made now, so that what VRAM holds of
+ * it is drawn from its PNG from the next frame (state_subsystems.c, "card-art-shown"). */
+#define CARDS_ART_SHOWN 160
+int Cards_ArtShown(unsigned short *ids, int max);
+void Cards_ArtShownLoaded(const unsigned short *ids, int count);
 /* The Password screen's card packs (pack_shop.h) draw a pack on the big
  * card: the next art record loaded for `id` takes `record`'s picture,
  * palette and plate (the bytes before the thumbnail), or, with `record`
@@ -276,14 +294,82 @@ const unsigned char *Cards_FieldArtRecord(int id);
 const unsigned char *Cards_Text(int id, const unsigned char *text);
 
 /* A card the game rolled from a disc table of retail cards (a duel reward,
- * an opponent's deck): `id` or one of the copies of it that asked to take
- * its place there. `use` is CARDS_USE_DROP or CARDS_USE_OPPONENT. Draws
- * from the game's own random numbers only when there is a choice, so
- * without such copies the game's sequence is untouched. */
+ * an opponent's deck): `id`, one of its variants by that variant's chance, or
+ * one of the copies of it that asked to take its place there. `use` is
+ * CARDS_USE_DROP or CARDS_USE_OPPONENT. Draws from the game's own random
+ * numbers only when there is a choice, so without such copies the game's
+ * sequence is untouched. */
 #define CARDS_USE_DROP 0
 #define CARDS_USE_OPPONENT 1
 int Cards_PickVariant(int id, int use);
 
+/* Variants of a retail card: copies a mod gives "variant_permille" (the
+ * chance, in thousandths, that a roll of the base card is this card instead;
+ * notes/more-cards.md). A variant plays as its base does; the family of a
+ * retail card is the card and its variants, which a deck holds the limit of
+ * together. Cards_VariantOf is the retail card `id` is a variant of, 0 for any
+ * other card; Cards_VariantCount and Cards_VariantMember list a retail card's
+ * variants in card order (0 past the last); Cards_VariantPermille is a
+ * variant's chance (0 for any other card) and Cards_VariantLabel its
+ * "variant_label" (NULL for none). Cards_FamilyCopies is how many cards of
+ * `id`'s family `quantities` (a per-card-id count: a deck's or a chest's)
+ * holds: `quantities[id]` for a card with no variants. */
+int Cards_VariantOf(int id);
+int Cards_VariantCount(int base);
+int Cards_VariantMember(int base, int index);
+int Cards_VariantPermille(int id);
+const char *Cards_VariantLabel(int id);
+int Cards_FamilyCopies(const unsigned char *quantities, int id);
+/* Whether any mod added a variant (a card with "variant_permille"). */
+int Cards_HaveVariants(void);
+/* The Build Deck's and the trade's card rows name a variant with its label in
+ * front ("Manga: Dark Magician"), so that the player can tell which card of an
+ * entry a row shows. A row is sixteen letters wide, so a longer name is
+ * clipped; the row under the cursor scrolls instead, the way an electronic
+ * sign does: it waits, moves a letter at a time to the end of the name, waits
+ * and starts again. Cards_RowNames is set while a row's text box is made: 1
+ * for a row, 2 for the cursor row, 0 after. Then Cards_RowNameText is the
+ * name text of a variant with a label (letters the game's font lacks are
+ * left out of the label), or of a name too long for the cursor row, as it
+ * shows now; NULL for any other card, and whenever it is not set.
+ * Cards_RowScroll(id) is called every frame with the card under the cursor
+ * (0 for none) and says whether the cursor row's text has to be made again.
+ * Its place in the scroll (the card, the letter, the frames waited) is kept
+ * in a save state (Cards_RowScrollState, chunk "row-scroll"), so a load goes
+ * on from the picture the state was saved with. */
+void Cards_RowNames(int mode);
+const unsigned char *Cards_RowNameText(int id);
+int Cards_RowScroll(int id);
+void Cards_RowScrollState(struct MemoriesState *state);
+
+/* The Library with its variants folded (SET_LIBRARY_FOLD_VARIANTS): a retail
+ * card's variants are not cells of the grid; the card is one cell, and its
+ * card view steps through the family with L3 and R3. Cards_LibraryBegin, as
+ * the Library opens, works out which cards have a cell: every card but the
+ * variants, in card order (while the setting is off, or no mod has variants,
+ * every card, so a cell is its card's number). Cards_LibraryEntryCount is how
+ * many cells the grid has and Cards_LibraryEntry the card of cell `cell`
+ * (1 on), 0 past the last. Cards_LibraryFamilySeen is whether the card or any
+ * variant of it has been seen (the entry is then); Cards_LibraryFamilySize and
+ * Cards_LibraryFamilyMember are the entry's cards the Library may show, the
+ * card first, then each variant seen (every one while View > Library: show
+ * every card is on). Cards_LibraryVariantNote makes the line "L3 < 2/3 Rainbow
+ * foil > R3" for card `shown` of `head`'s entry, the text of string
+ * LIBRARY_VARIANT_TEXT_ID. Only the grid and the card view change: what a
+ * save keeps of a card (owned, seen) stays by card. */
+#define LIBRARY_VARIANT_TEXT_ID 0xFFFB   /* each port string has its own id: translation.c checks them */
+void Cards_LibraryBegin(void);
+int Cards_LibraryFolded(void);
+int Cards_LibraryEntryCount(void);
+int Cards_LibraryEntry(int cell);
+int Cards_LibraryFamilySeen(int id);
+int Cards_LibraryFamilySize(int head);
+int Cards_LibraryFamilyMember(int head, int index);
+void Cards_LibraryVariantNote(int shown, int head);
+
+/* A card's "finish" (card_foil.h): CARD_FINISH_GLOSSY or CARD_FINISH_ROYAL, the foil
+ * its view shows over it; 0 for none, which is every card unless a mod says. */
+int Cards_Finish(int id);
 /* The running save was just loaded (`state` is its SaveDataState), or was
  * just written with this sequence number: read or write what it holds of the
  * new cards, under the token Cards_SetSlotTokens gave last. */
