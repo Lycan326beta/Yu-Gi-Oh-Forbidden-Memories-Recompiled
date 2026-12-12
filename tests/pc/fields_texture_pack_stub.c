@@ -29,9 +29,10 @@ void TexturePack_SelectGroup(unsigned group) { (void)group; }
 
 /* fields.c also carries the logical field through a native save-state
  * chunk. Registry-only tests never save or load a state, so keep that host
- * subsystem out of each small target just as we do the texture renderer. */
-int Memories_StateLoading(const MemoriesState *state) { (void)state; return 0; }
-int Memories_StateChunk(MemoriesState *state, const char *tag, const MemoriesStateField *fields, size_t count)
+ * subsystem out of each small target just as we do the texture renderer.
+ * Weak: a target that links the real state_io.c uses that. */
+__attribute__((weak)) int Memories_StateLoading(const MemoriesState *state) { (void)state; return 0; }
+__attribute__((weak)) int Memories_StateChunk(MemoriesState *state, const char *tag, const MemoriesStateField *fields, size_t count)
 {
     (void)state; (void)tag; (void)fields; (void)count;
     return 0;

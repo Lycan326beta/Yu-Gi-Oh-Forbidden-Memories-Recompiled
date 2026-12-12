@@ -1127,12 +1127,13 @@ static int evaluate_condition(int record, const MonsterCondition *cond)
             return cond->presence ? satisfied : !satisfied;
         }
         case MONSTER_COND_FIELD_SPELL: {
-            /* gDuel_bTerrain holds 0 (normal/none), 1 (Forest) .. 6 (Yami) */
-            int current_terrain = (int)gDuel_bTerrain;
+            /* gDuel_bTerrain holds 0 (normal/none), 1 (Forest) .. 6 (Yami); a mod's field borrows one of those for
+             * its board, so the field itself is asked first. */
+            int current_terrain = Fields_Active() >= 0 ? Fields_Active() : (int)gDuel_bTerrain;
             int is_match = 0;
             if (cond->field_spell == MONSTER_FIELD_ANY) {
                 /* Any field spell is active (terrain != 0) */
-                is_match = (current_terrain >= 1 && current_terrain <= 6);
+                is_match = current_terrain >= 1;
             } else {
                 /* Specific field spell is active */
                 is_match = (current_terrain == cond->field_spell);

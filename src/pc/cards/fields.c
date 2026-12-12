@@ -210,21 +210,24 @@ void Fields_Observe(void)
 /* The retail game stores only gDuel_bTerrain, which is deliberately the
  * carrier package for an added field.  Keep the logical id in the native
  * state too, otherwise a restored state has the right floor geometry but
- * loses its field's rules, name and texture bank.  Loading never sets
- * active_pending: no terrain effect is in flight merely because a state was
- * restored, so the next genuine retail terrain effect must clear this field. */
+ * loses its field's rules, name and texture bank.  active_pending goes with
+ * it: a state made while a change_field is still playing its terrain effect
+ * resumes that effect, and its commit is the field's own (Fields_Observe).
+ * In any other state it is 0, so the next retail terrain effect clears the
+ * field. */
 void Fields_State(MemoriesState *state)
 {
-    int saved = active_field;
-    MemoriesStateField field = {&saved, sizeof(saved)};
+    int saved[2] = {active_field, active_pending};
+    MemoriesStateField field = {saved, sizeof(saved)};
     if (!Memories_StateLoading(state)) {
         Memories_StateChunk(state, "fields", &field, 1);
         return;
     }
     Fields_ResetActive(); /* Old states have no chunk; never retain live state. */
-    if (Memories_StateChunk(state, "fields", &field, 1) && saved >= 1 && Fields_Declared(saved)) {
-        active_field = saved;
-        TexturePack_SelectGroup(saved > FIELDS_RETAIL ? (unsigned)saved : 0);
+    if (Memories_StateChunk(state, "fields", &field, 1) && saved[0] >= 1 && Fields_Declared(saved[0])) {
+        active_field = saved[0];
+        active_pending = saved[1] != 0;
+        TexturePack_SelectGroup(saved[0] > FIELDS_RETAIL ? (unsigned)saved[0] : 0);
     }
 }
 int Fields_Carrier(int field) { return field <= FIELDS_RETAIL ? field : 1 + (field - FIELDS_RETAIL - 1) % FIELDS_RETAIL; }
