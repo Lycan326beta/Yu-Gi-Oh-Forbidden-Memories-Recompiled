@@ -291,6 +291,12 @@ def features(manifest: dict, project=None) -> list:
     for entry in _entries(manifest.get("cards")):
         if "finish" in entry:
             add(32, "a card's foil finish (\"finish\")")
+    # --- API 33 -------------------------------------------------------------
+    for node, where in [(layout, "")] + [(style, "a frame style's ") for style in
+                                          (styles.values() if isinstance(styles, dict) else ())]:
+        title = node.get("title") if isinstance(node, dict) else None
+        if isinstance(title, dict) and title.get("font"):
+            add(33, "a font for %sname (\"title\" \"font\")" % (where or "the card's "))
     # --- API 34 -------------------------------------------------------------
     for entry in _entries(manifest.get("cards")):
         for effect in _entries(entry.get("monster_effects")):
