@@ -14,6 +14,7 @@
 #include "game/display_object_system.h"
 #include "pc/cards/cards.h"
 #include "pc/cards/monster_effects_duel.h"
+#include "pc/cards/fields.h"
 #include "pc/cards/tables.h"
 #include "pc/mods/modapi.h"
 #include <string.h>
@@ -177,7 +178,11 @@ static HmBoard board(const HmOptions *o)
 {
     HmBoard b = {0};
     int i, j, side = gDuel_bActiveSide;
-    b.hand_count = window(); b.terrain = gDuel_bTerrain;
+    b.hand_count = window();
+    /* Added fields borrow a retail gDuel_bTerrain package solely for the
+     * original board renderer.  Planning must score their logical field,
+     * just as Duel_GetTerrainBoost does. */
+    b.terrain = Fields_Active() >= 0 ? Fields_Active() : gDuel_bTerrain;
     b.spellbinding = (int)Tables_Value(TABLES_VALUE_SPELLBINDING, 500);
     b.shadow_spell = (int)Tables_Value(TABLES_VALUE_SHADOW_SPELL, 1000);
     b.lp = gDuel_aSideStates[side].life_points.unsigned_value;

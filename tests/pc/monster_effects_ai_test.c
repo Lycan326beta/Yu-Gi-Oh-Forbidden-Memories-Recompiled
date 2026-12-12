@@ -76,6 +76,7 @@ void DuelCard_RemoveFromField(DuelCardRecord *card) { (void)card; assert(0); }
 int Fields_Declared(int field) { (void)field; assert(0); return 0; }
 int Fields_Carrier(int field) { (void)field; assert(0); return 0; }
 void Fields_Activate(int field) { (void)field; assert(0); }
+int Fields_Active(void) { return -1; }
 
 /* FindKiller's operands: the target slot's register, the mode's, the answer's. */
 static u8 operands[3], cursor;
