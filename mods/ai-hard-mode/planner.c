@@ -262,7 +262,8 @@ static int attack_options(AttackSearch *s, unsigned used, unsigned dead, unsigne
                 int hits_j = (int)((hits >> (j * 3)) & 7u);
                 int def_pos = (e.flags & HM_DEFENSE) != 0;
                 int e_imm = enemy_immune(s->b, i, j, hits_j);
-                int a_imm = own_perm_immune(s->b, a, i, j) || s->b->own_shields[i] > 0;
+                /* Only "always" saves an attacker: the shields and the "attacked_by" ones are a defender's. */
+                int a_imm = (a.flags & HM_IMMUNE) != 0;
                 int pierce = own_pierces(s->b, i, j);
                 int kills;
                 diff = a.attack + Hm_StarBonus(a.star, e.star) - (def_pos ? e.defense : e.attack) +
@@ -286,7 +287,7 @@ static int attack_options(AttackSearch *s, unsigned used, unsigned dead, unsigne
                         d = c.attack + Hm_StarBonus(c.star, e.star) - (def_pos ? e.defense : e.attack) +
                             attack_edge(s->b, c, j);
                         if (d > 0 || (d == 0 && !def_pos &&
-                            (s->o->trades || own_perm_immune(s->b, c, k, j) || s->b->own_shields[k] > 0)))
+                            (s->o->trades || (c.flags & HM_IMMUNE))))
                             avail++;
                     }
                     if (avail < need) {
@@ -297,7 +298,7 @@ static int attack_options(AttackSearch *s, unsigned used, unsigned dead, unsigne
                          * Award high-priority progress gain (+500 minus risk) to wear down the shield. */
                     }
                     move.removed = 0;
-                    move.lost = exposed(s->b, i, dead | (1u << j));
+                    move.lost = exposed(s->b, i, avail < need ? dead : dead | (1u << j));   /* chipped, it stays */
                     move.gain = (avail < need) ? (500 - move.lost) : (-move.lost);
                 } else {
                     unsigned next_dead = kills ? (dead | (1u << j)) : dead;

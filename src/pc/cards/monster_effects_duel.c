@@ -842,8 +842,8 @@ void MonsterEffects_Battle(void)
         int def_card = gDuel_aCardRecords[def_rec].card_id;
         int def_owner = owner(def_rec);
         if (!def_card && S.card[def_rec]) def_card = S.card[def_rec];
-        S.attacked_summon[def_rec]++;
-        S.attacked_turn[def_rec]++;
+        if (S.attacked_summon[def_rec] < 255) S.attacked_summon[def_rec]++;
+        if (S.attacked_turn[def_rec] < 255) S.attacked_turn[def_rec]++;
         add_duel_card_attack(def_owner, def_card);
         S.attacked_duel[def_rec] = (unsigned char)MonsterEffects_DuelCardAttacks(def_owner, def_card);
         for (i = 15 * def_owner + 5; i < 15 * def_owner + 10; i++) {
@@ -1330,6 +1330,7 @@ int MonsterEffects_BattleImmunity(int attacker_record, int defender_record)
             if (effects[e].action != MONSTER_DO_BATTLE_IMMUNITY) continue;
             if (ex && ex->cond_count > 0) continue;
             if (!ex || ex->battle_modifier == MONSTER_BATTLE_MOD_ALWAYS) return -1;
+            if (ex->battle_modifier > MONSTER_BATTLE_MOD_AFTER_3_ATTACKS) continue;   /* it takes the attacker to tell */
             int target_count = 1;
             if (ex->battle_modifier == MONSTER_BATTLE_MOD_AFTER_2_ATTACKS) target_count = 2;
             else if (ex->battle_modifier == MONSTER_BATTLE_MOD_AFTER_3_ATTACKS) target_count = 3;

@@ -15,7 +15,6 @@
 #include "pc/cards/cards.h"
 #include "pc/cards/monster_effects_duel.h"
 #include "pc/cards/tables.h"
-#include "pc/cards/monster_effects_duel.h"
 #include "pc/mods/modapi.h"
 #include <string.h>
 
@@ -167,7 +166,8 @@ static unsigned char card_shield_reset(int card_id)
         const MonsterEffectEx *ex = effects_ex ? &effects_ex[e] : NULL;
         if (effects[e].when == MONSTER_WHEN_FACE_UP &&
             effects[e].action == MONSTER_DO_BATTLE_IMMUNITY &&
-            ex && ex->battle_modifier <= MONSTER_BATTLE_MOD_AFTER_3_ATTACKS)
+            ex && ex->battle_modifier != MONSTER_BATTLE_MOD_ALWAYS &&
+            ex->battle_modifier <= MONSTER_BATTLE_MOD_AFTER_3_ATTACKS)
             return ex->battle_reset;
     }
     return HM_RESET_TURN;

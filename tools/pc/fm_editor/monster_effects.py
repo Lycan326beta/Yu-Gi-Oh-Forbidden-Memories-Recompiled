@@ -338,8 +338,9 @@ def normalize_condition(cond: dict, resolve=None, type_names=None) -> dict | Non
             if mode == "only":
                 out["mode"] = "only"
         attr = cond.get("attribute")
-        if attr is not None:
-            out["attribute"] = str(attr)
+        if not isinstance(attr, str) or not attr.strip():
+            return None             # the game leaves the condition out, and says so
+        out["attribute"] = attr
     elif c_type == "field_spell":
         fld = cond.get("field", "any")
         if isinstance(fld, int) and not isinstance(fld, bool):
