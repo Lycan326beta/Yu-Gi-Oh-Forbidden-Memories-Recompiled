@@ -43,6 +43,8 @@ s32 gAiScript_aMemory[AI_SCRIPT_MEMORY_COUNT];
 const char *const MonsterEffect_WhenNames[MONSTER_WHEN_COUNT];
 const char *const MonsterEffect_DoNames[MONSTER_DO_COUNT];
 
+/* None of these cards has a key of API 34. */
+int Cards_MonsterEffectsEx(int card, const MonsterEffectEx **effects) { (void)card; *effects = NULL; return 0; }
 /* Cards: an id's effects, type and attribute. */
 static MonsterEffect effects[16][4];
 static int effect_count[16], types[16], attributes[16];

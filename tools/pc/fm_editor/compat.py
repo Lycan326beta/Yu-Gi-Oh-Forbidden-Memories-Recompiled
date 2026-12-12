@@ -19,7 +19,7 @@ from pathlib import Path
 from .gamedata import FRAME_COLOR_NAMES, TYPE_MAGIC
 from .model import type_named
 
-HOST_API = 33
+HOST_API = 34
 
 # The release each mod API first shipped in, for the hints. An API past the
 # last listed is newer than every release.
@@ -234,7 +234,7 @@ def features(manifest: dict, project=None) -> list:
             add(18, "a card's own frame style (\"frame_style\")")
     for what in _frame_features(manifest.get("card_layout")):
         add(18, what)
-    # --- API 20 (19 is held for #391's monster effects) ---------------------
+    # --- API 20 -------------------------------------------------------------
     if "fields" in manifest:
         add(20, "mod-defined duel fields (\"fields\")")
     for entry in _entries(manifest.get("cards")):
@@ -297,6 +297,15 @@ def features(manifest: dict, project=None) -> list:
         title = node.get("title") if isinstance(node, dict) else None
         if isinstance(title, dict) and title.get("font"):
             add(33, "a font for %sname (\"title\" \"font\")" % (where or "the card's "))
+    # --- API 34 -------------------------------------------------------------
+    for entry in _entries(manifest.get("cards")):
+        for effect in _entries(entry.get("monster_effects")):
+            if effect.get("do") == "battle_immunity":
+                add(34, "a monster effect's \"battle_immunity\"")
+            if effect.get("do") == "piercing":
+                add(34, "a monster effect's \"piercing\"")
+            if "conditions" in effect:
+                add(34, "a monster effect's \"conditions\"")
     return out
 
 

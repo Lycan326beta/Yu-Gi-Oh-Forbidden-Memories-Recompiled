@@ -99,6 +99,8 @@
  *  32  a card's "finish" (notes/more-cards.md); manifest only; no host layout or event change
  *  33  a frame style's own font for the card's name: "title" "font" and "font_size" in a "card_layout"
  *      (notes/modding.md); manifest only; no host layout or event change
+ *  34  monster effects "battle_immunity" and "piercing", and a face-up effect's "conditions"
+ *      (notes/monster-effects.md); manifest only; no host layout or event change
  * A data mod declares its required version with min_api in mod.json. */
 #include "mod_types.h"
 
