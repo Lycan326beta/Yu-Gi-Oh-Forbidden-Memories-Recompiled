@@ -265,11 +265,17 @@ static int attack_options(AttackSearch *s, unsigned used, unsigned dead, unsigne
                 /* Only "always" saves an attacker: the shields and the "attacked_by" ones are a defender's. */
                 int a_imm = (a.flags & HM_IMMUNE) != 0;
                 int pierce = own_pierces(s->b, i, j);
-                int kills;
+                int kills, lost = 0;
                 diff = a.attack + Hm_StarBonus(a.star, e.star) - (def_pos ? e.defense : e.attack) +
                     attack_edge(s->b, a, j);
                 if (diff < 0 || (diff == 0 && (def_pos || e_imm || (!s->o->trades && !a_imm)))) continue;
                 kills = (def_pos ? diff > 0 : diff >= 0) && !e_imm;
+                /* A battle that destroys both: the winner is lost as in a trade. */
+                if ((a.flags | e.flags) & (HM_DOOM | HM_DOOM_SPARE)) {
+                    int all = ((a.flags | e.flags) & HM_DOOM) != 0;
+                    if (all || !e_imm) kills = 1;
+                    lost = all || !a_imm;
+                }
                 move.damage = def_pos ? (pierce ? diff : 0) : diff;
                 if (!kills && move.damage <= 0) {
                     /* A 0-damage hit on an immune monster is only worthwhile when it strips
@@ -303,7 +309,7 @@ static int attack_options(AttackSearch *s, unsigned used, unsigned dead, unsigne
                 } else {
                     unsigned next_dead = kills ? (dead | (1u << j)) : dead;
                     move.removed = kills ? value(e) + 400 : 0;
-                    move.lost = (diff == 0 && !a_imm) ? value(a) + 400 + emptied(s->b, i, dead, kills ? (1u << j) : 0) :
+                    move.lost = (lost || (diff == 0 && !a_imm)) ? value(a) + 400 + emptied(s->b, i, dead, kills ? (1u << j) : 0) :
                         exposed(s->b, i, next_dead);
                     move.gain = move.damage * 4 + move.removed - move.lost;
                 }

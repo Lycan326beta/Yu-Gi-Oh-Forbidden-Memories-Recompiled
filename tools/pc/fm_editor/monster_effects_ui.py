@@ -752,7 +752,9 @@ class EffectDialog(FormDialog):
                                   "heal": {"amount"}, "damage": {"amount"},
                                   "destroy": {"target", "type", "attribute"},
                                   "battle_immunity": set(),
-                                  "piercing": set()}[do]
+                                  "piercing": set(), "destroy_both": set(),
+                                  "destroy_both_non_battle_immune": set(), "multiple_attacks": {"amount"}}[do]
+        self.rows["amount"][0].configure(text="Attacks a turn" if do == "multiple_attacks" else "LP")
         if do == "battle_immunity":
             self.rows["modifier"][1].configure(values=list(fx.MODIFIER_LABELS))
             self.rows["attacker_type"][0].configure(text="Attacker type")
@@ -989,6 +991,15 @@ class EffectDialog(FormDialog):
             for key in ("type", "attribute"):
                 if self.vars[key].get() not in ("", ANY):
                     effect[key] = self.attribute_value(self.vars[key].get()) if key == "attribute" else self.vars[key].get()
+        elif do == "multiple_attacks":
+            try:
+                effect["amount"] = int(self.vars["amount"].get().strip())
+            except ValueError:
+                effect["amount"] = 0
+            if not 2 <= effect["amount"] <= fx.ATTACKS_MAX:
+                return f"The attacks a turn are 2 to {fx.ATTACKS_MAX}."
+        elif do in fx.FIGHTING:
+            pass
         else:
             try:
                 effect["amount"] = int(self.vars["amount"].get().strip())
@@ -1005,7 +1016,7 @@ class EffectDialog(FormDialog):
                     effect["for_each"][key] = self.attribute_value(value) if key == "attribute" else value
 
         if when == "face_up":
-            if do not in ("battle_immunity", "piercing"):
+            if do not in fx.FIGHTING:
                 all_conds = [dict(c) for c in self.conditions]
             if all_conds:
                 effect["conditions"] = all_conds

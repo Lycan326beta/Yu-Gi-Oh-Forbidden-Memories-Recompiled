@@ -395,6 +395,18 @@ static void retail_cases(void)
 
 static unsigned random_state = 1;
 static unsigned rnd(void) { random_state = random_state * 1664525u + 1013904223u; return random_state; }
+/* A battle that destroys both is a trade, whoever wins it: not worth a strong monster for a weak one, worth a
+ * weak one for a strong one it beats, and no loss for an immune attacker when the effect spares it. */
+static void doom_cases(void)
+{
+    HmBoard b = empty(); HmOptions o = opts(); HmDecision d;
+    b.own[0] = monster(1,3000,2500); b.own[0].zone = 1; b.enemy[0] = monster(20,500,500); b.enemy[0].flags = HM_DEFENSE;
+    d = Hm_PlanField(&b,&o,&rules,0); assert(d.selection[9] == 1 && d.selection[10] == 56);
+    b.enemy[0].flags = HM_DEFENSE | HM_DOOM;
+    d = Hm_PlanField(&b,&o,&rules,0); assert(d.selection[10] != 56);
+    b.enemy[0].flags = HM_DEFENSE | HM_DOOM_SPARE; b.own[0].flags = HM_IMMUNE;
+    d = Hm_PlanField(&b,&o,&rules,0); assert(d.selection[9] == 1 && d.selection[10] == 56);
+}
 static void bounded_fixtures(void)
 {
     int round, i, j;
@@ -633,7 +645,7 @@ static void immunity_and_piercing_cases(void)
 int main(void)
 {
     tactical_cases(); spell_cases(); hand_cases(); retail_cases(); combat_cases();
-    immunity_and_piercing_cases(); bounded_fixtures();
+    immunity_and_piercing_cases(); doom_cases(); bounded_fixtures();
     puts("AI hard mode: tactical, spell, fusion, combat, immunity/piercing and 500 bounded fixtures passed");
     return 0;
 }

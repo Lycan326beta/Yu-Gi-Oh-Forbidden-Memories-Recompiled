@@ -1421,7 +1421,10 @@ class MonsterEffectsTest(unittest.TestCase):
             self.assertIsNone(fx.normalize(effect), effect)
         # The target left out: the card itself, its side when destroyed.
         self.assertEqual(fx.normalize({"when": "destroyed", "do": "boost", "attack": 100})["target"], "own")
-        self.assertEqual(fx.actions("face_up"), ["boost", "battle_immunity", "piercing"])
+        self.assertEqual(fx.actions("face_up"), ["boost", *fx.FIGHTING])
+        for amount, kept in ((2, True), (5, True), (1, False), (6, False), (True, False), (None, False)):
+            made = fx.normalize({"when": "face_up", "do": "multiple_attacks", "amount": amount})
+            self.assertEqual(made is not None and made["amount"] == amount, kept, amount)
         self.assertEqual(fx.normalize({"when": "face_up", "do": "battle_immunity"}),
                          {"when": "face_up", "do": "battle_immunity", "target": "self"})
         self.assertEqual(fx.describe({"when": "face_up", "do": "battle_immunity"}),

@@ -9,6 +9,8 @@
 #define HM_DEFENSE 0x0800
 #define HM_IMMUNE 0x0010
 #define HM_PIERCE 0x0020
+#define HM_DOOM 0x0040       /* its battles destroy both monsters */
+#define HM_DOOM_SPARE 0x0080 /* the same, but for an immune one */
 #define HM_WIN 1000000
 
 #define HM_RESET_COPY 0

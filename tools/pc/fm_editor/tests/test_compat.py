@@ -250,6 +250,8 @@ class FeatureTest(unittest.TestCase):
         unknown "do" and drops the effect, and plays conditions as if absent."""
         effect = lambda **keys: {"cards": [{"replace": 1, "monster_effects": [{"when": "face_up", **keys}]}]}  # noqa: E731
         for value in (effect(do="battle_immunity"), effect(do="piercing"),
+                      effect(do="destroy_both"), effect(do="destroy_both_non_battle_immune"),
+                      effect(do="multiple_attacks", amount=2),
                       effect(do="boost", attack=100, conditions=[{"type": "lower_lp"}])):
             with self.subTest(value=value):
                 self.assertEqual(self.needs(value), 34)

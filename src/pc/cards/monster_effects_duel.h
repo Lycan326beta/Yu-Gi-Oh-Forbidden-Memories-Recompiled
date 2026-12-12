@@ -91,6 +91,11 @@ typedef struct {
     unsigned char duel_attack_side[MONSTER_DUEL_ATTACKS_MAX];
     unsigned char duel_attack_count[MONSTER_DUEL_ATTACKS_MAX];
     unsigned char duel_attack_total;
+    /* API 34: the attacks each monster made this turn, and whether its last one is still to be looked at (it may
+     * have another: MONSTER_DO_MULTIPLE_ATTACKS); the battle's dooms are already in the 3D battle's removals */
+    unsigned char attacks_made[MONSTER_RECORDS];
+    unsigned char attacked_now[MONSTER_RECORDS];
+    unsigned char doomed_removals;
 } MonsterEffectsState;
 
 extern MonsterEffectsState gMonsterEffects;
@@ -134,6 +139,9 @@ int MonsterEffects_HasBattleImmunity(int record);
 int MonsterEffects_BattleImmunity(int attacker_record, int defender_record);
 /* Whether this monster inflicts piercing damage when attacking the defending monster. */
 int MonsterEffects_HasPiercingDamage(int attacker_record, int defender_record);
+/* What a battle the monster at `record` (or, negative, card -record) fights in does past its own result: 0, or
+ * MONSTER_DO_DESTROY_BOTH or MONSTER_DO_DESTROY_BOTH_EXCEPT_IMMUNE. */
+int MonsterEffects_DestroysBoth(int record);
 /* Whether conditions on an effect are currently met for a monster. */
 int MonsterEffects_ConditionsMet(int record, const MonsterEffectEx *effect_ex);
 /* How many times a card has been attacked in the current duel on the given side. */

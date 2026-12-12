@@ -60,6 +60,11 @@ API 34 introduces:
 - **`magic`**: Triggers an existing spell effect by numeric ID.
 - **`battle_immunity`** *(API 34)*: Continuous battle destruction shield.
 - **`piercing`** *(API 34)*: Piercing combat damage against defense monsters.
+- **`destroy_both`** *(API 34)*: A battle this monster fights in, attacking or attacked, destroys both monsters, whoever won and immune or not. The damage is the battle's own.
+- **`destroy_both_non_battle_immune`** *(API 34)*: The same, but a monster with `battle_immunity` stays.
+- **`multiple_attacks`** *(API 34)*: Attacks `"amount"` times a turn, 2 to 5. What the player does with the monster between two attacks (its position) uses the turn up as ever.
+
+These are `"when": "face_up"` effects of the card itself and take `conditions` like the two above. A direct attack, or a battle an attack trap stopped, destroys nothing. Example: `{"when": "face_up", "do": "multiple_attacks", "amount": 2}`.
 
 ---
 
