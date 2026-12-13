@@ -2315,7 +2315,6 @@ static void tell_unverified(void)
 /* This process is the restart of a jump before the first checkpoint of a play from boot (D6, next.txt's `seek` line): the
  * play runs uncapped from its first frame to the target and lands there as any jump does. A client that followed the
  * restart (notes/agent-control.md, `seek`) asks the same `seek F` again and is answered where it lands. */
-#ifndef __ANDROID__ /* no jumps there yet (Recorder_Init) */
 static void seek_after_restart(unsigned target)
 {
     /* As Recorder_Seek has it, so the client's `seek F` once more is this jump's (a next.txt written by hand may say more). */
@@ -2333,7 +2332,6 @@ static void seek_after_restart(unsigned target)
     tell_unverified();
     seek_run();
 }
-#endif
 
 void Recorder_Init(void)
 {
@@ -2437,15 +2435,9 @@ void Recorder_Init(void)
     if (state && *state) phase = WAITING;
     else begin();
     if (next_seek >= 0) {
-#ifdef __ANDROID__
-        /* Nothing there writes the line (Recorder_SeekRestart refuses); one written by hand is not taken either. */
-        fprintf(stderr, "memories-pc: replay: the jump replays/next.txt asked for is not taken: jumping in a replay is not "
-                        "on Android yet; the replay plays from its start\n");
-#else
         if (player_play && playing && !recording && !(state && *state)) seek_after_restart((unsigned)next_seek);
         else fprintf(stderr, "memories-pc: replay: the jump replays/next.txt asked for is not taken: it is for a player's replay "
                              "from boot, played and not recorded\n");
-#endif
         next_seek = -1;
     }
 }
@@ -2703,14 +2695,6 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
     int source;
     const int by_remote = seek_by_remote;   /* this seek's only: taken whatever the answer */
     seek_by_remote = 0;
-#ifdef __ANDROID__
-    /* Replays record and play there, but do not jump yet: no checkpoint is taken by default and the remote and the strip
-     * are off, and a jump is refused here even when MEMORIES_REPLAY_CHECKPOINT_EVERY turns the checkpoints on (to measure
-     * them), before anything runs or loads. */
-    (void)slot, (void)source, (void)by_remote;
-    snprintf(why, why_size, "Jumping in a replay is not on Android yet.");
-    return -1;
-#endif
     if (!player_play) {
         snprintf(why, why_size, "no player's replay is playing (MEMORIES_PLAY of a .yfmreplay): there is nothing to jump in");
         return -1;
@@ -2804,7 +2788,6 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
 
 unsigned Recorder_SeekRestartFrame(void) { return restart_target; }
 
-#ifndef __ANDROID__
 static int restart_failure(long long frame, const char *why)
 {
     if (frame >= 0) {
@@ -2813,16 +2796,9 @@ static int restart_failure(long long frame, const char *why)
     }
     return -1;
 }
-#endif
 
 int Recorder_SeekRestart(long long frame, unsigned control_port, char *why, size_t why_size)
 {
-#ifdef __ANDROID__
-    (void)frame;
-    (void)control_port;
-    snprintf(why, why_size, "Jumping in a replay is not on Android yet.");
-    return -1;
-#else
     restart_failed[0] = '\0';
     before_restart_ran = 0;
     if (!player_play || !play_zip[0]) {
@@ -2846,7 +2822,6 @@ int Recorder_SeekRestart(long long frame, unsigned control_port, char *why, size
         fprintf(stderr, "memories-pc: replay: the restart from boot failed: the play goes on with no checkpoints and no check\n");
     }
     return restart_failure(frame, why);
-#endif
 }
 
 int Recorder_SeekRunning(void) { return seek.active; }
