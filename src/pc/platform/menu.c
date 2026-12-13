@@ -164,9 +164,13 @@ enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_
 #define VIDEO_ITEMS 15
 #endif
 /* Replays (notes/replays.md): File > Play replay... and Stop replay, Game > Record replay and Record replay from
- * boot..., and File > Replay (the replay remote's rows) on the desktop, File > My replays on Android (the app's own
+ * boot..., File > Replay (the replay remote's rows), and File > My replays on Android (the app's own
  * replays, which no file manager there shows). Export saves... and Import saves...: save_transfer.h. */
+#ifdef __ANDROID__
+#define FILE_ITEMS 16 /* with My replays */
+#else
 #define FILE_ITEMS 15
+#endif
 #define GAME_ITEMS 14
 static Menu menus[MENU_COUNT] = {
     {"File", {{"Save state", "F5", ITEM_ACTION, ACT_SAVE_STATE, -1},
@@ -179,9 +183,8 @@ static Menu menus[MENU_COUNT] = {
               {"Stop replay", 0, ITEM_ACTION, ACT_STOP_REPLAY, -1, 0, ITEM_DISABLED},
 #ifdef __ANDROID__
               {"My replays", 0, ITEM_SUBMENU, 0, -1, SUB_MY_REPLAYS},
-#else
-              {"Replay", 0, ITEM_SUBMENU, 0, -1, SUB_REPLAY, ITEM_DISABLED},
 #endif
+              {"Replay", 0, ITEM_SUBMENU, 0, -1, SUB_REPLAY, ITEM_DISABLED},
               {"Screenshot", "F12", ITEM_ACTION, ACT_SCREENSHOT, -1, 0, ITEM_GROUP_BREAK},
               {"Export saves...", 0, ITEM_ACTION, ACT_EXPORT_SAVES, -1, 0, ITEM_GROUP_BREAK},
               {"Import saves...", 0, ITEM_ACTION, ACT_IMPORT_SAVES, -1},
@@ -2637,7 +2640,7 @@ static void update_replay_items(void)
 {
     char title[64], text[sizeof(notice.text)];
     char chosen[1024];
-    int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), m, i;
+    int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), remote, m, i;
 #ifdef __ANDROID__
     static int file_open;
     /* My replays as the File menu opens (a directory read and each zip's directory: not at every draw). */
@@ -2646,9 +2649,8 @@ static void update_replay_items(void)
         if (file_open) update_my_replays();
     }
     update_copy();
-#else
-    int remote = ReplayRemote_On();
 #endif
+    remote = ReplayRemote_On();
     for (m = 0; m < MENU_COUNT; m++)
         for (i = 0; i < menus[m].count; i++) {
             Item *item = &menus[m].items[i];
@@ -2659,18 +2661,14 @@ static void update_replay_items(void)
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay ? 0 : ITEM_DISABLED);
             } else if (item->id == ACT_RECORD_BOOT || item->id == ACT_EXPORT_SAVES || item->id == ACT_IMPORT_SAVES) {
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay || recording ? ITEM_DISABLED : 0);
-#ifndef __ANDROID__
             } else if (item->kind == ITEM_SUBMENU && item->value == SUB_REPLAY) {
                 item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
-#endif
             }
         }
-#ifndef __ANDROID__
     for (i = 0; i < submenus[SUB_REPLAY].count; i++) {
         Item *item = &submenus[SUB_REPLAY].items[i];
         item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
     }
-#endif
     if (!notice.shown && Recorder_TakeNotice(title, sizeof(title), text, sizeof(text))) {
         static const char *const ok[] = {"OK"};
 #ifdef __ANDROID__
@@ -2732,9 +2730,8 @@ static void activate(const Item *item, int *quit)
     }
 #ifdef __ANDROID__
     case ACT_MY_REPLAY: my_replay_ask(item->value); break;
-#else
-    case ACT_REPLAY_REMOTE: ReplayRemote_Press(item->value, "File > Replay"); break;   /* as the pad's button: no host action */
 #endif
+    case ACT_REPLAY_REMOTE: ReplayRemote_Press(item->value, "File > Replay"); break;   /* as the pad's button: no host action */
     case ACT_MODS: Platform_OpenMods(); break;
     case ACT_CONTROLS: Platform_OpenControls(); break;
     case ACT_SAVE_STATE: Memories_StateRequest(1, Platform_StateSlot()); break;

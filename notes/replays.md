@@ -831,7 +831,7 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
     with no mod (notes/mods-window.md, "Open with").
 - **Jumps.** As on the desktop: a checkpoint every 600 VBlanks by default (64 MiB
   of budget), File > Replay, the remote and the strip, and the control channel's `seek`.
-  Tried on the A22 (2026-12-12), a duel from here and a play from boot: ahead, back to a
+  The touch controls are the remote there, as the pad is. Tried on the A22 (2026-12-12), a duel from here and a play from boot: ahead, back to a
   checkpoint, to the end and back, and before the first checkpoint (the restart, through
   `Restart.java`) all land on the recording's frames, the rest of the play in step. A jump
   that loads takes 7 to 10 seconds there: 2.7 for the load's checks, 1.2 to apply it, the
@@ -1115,7 +1115,7 @@ replay...'s is: the play is the replay's, in its own folder, not the player's ru
   pad that is the viewer's again): a Start that unpaused the end, a Cross that stepped it, an arrow that jumped do not reach
   the game as its own presses. A play stopped by a host action or a failed restart has no remote: the pads are the game's
   again, as before. On Android too.
-- **File > Replay**: Back 10 s, Forward 10 s, To the start, Show timeline, enabled while the remote is on. They are the
+- **File > Replay** (on Android beside My replays): Back 10 s, Forward 10 s, To the start, Show timeline, enabled while the remote is on. They are the
   remote's presses (`ReplayRemote_Press`), not host actions: none ends the replay or cuts a running jump short.
 - **Seconds are VBlanks, a jump's target is a frame.** "10 s" is 600 VBlanks of the play (60 a second), from the VBlank of the
   point the play is at. The play's clock gives the frame: its recording's `H` lines carry both the VBlank and the frame, read
