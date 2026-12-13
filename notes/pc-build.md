@@ -1705,7 +1705,7 @@ move, Enter activates, Esc closes (with no menu open it is Exit game, asking fir
 | Menu | Items |
 |---|---|
 | File | Save/load state, slots 1-4, screenshot, reload settings, confirm before quitting, exit |
-| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`), Reverb (`audio_reverb`, see [Reverb](#reverb)) |
+| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`), Reverb (`audio_reverb`, see [Reverb](#reverb)), Campaign music in Free Duel (`campaign_duel_music`: a duel from the Free Duel grid plays the opponent's campaign song, [notes/bgm-frontend-commands.md](bgm-frontend-commands.md#the-campaigns-duel-song-by-opponent)) |
 | Video | Window scale and Menu size submenus, window mode, scaling/aspect/filter/VSync choices |
 | View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
 | Game | Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Skip the intro movie (`skip_intro`, as a mod's: the title at once, and no intro when it is left alone), Restart game |

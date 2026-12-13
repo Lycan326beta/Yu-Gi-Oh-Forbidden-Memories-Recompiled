@@ -47,6 +47,9 @@ static const SettingInfo info[SET_COUNT] = {
     /* Game > Skip the intro movie: the title opens at once at start, and stays open when nobody presses a button
      * (title_screen.c), as with a mod's "skip_intro". */
     [SET_SKIP_INTRO] = {"skip_intro", NULL, "MEMORIES_SKIP_INTRO", NULL, 0, 0, 1},
+    /* Audio > Campaign music in Free Duel: a duel from the Free Duel grid plays
+     * the song the opponent's campaign duel does (free_duel/campaign_music.c). */
+    [SET_CAMPAIGN_DUEL_MUSIC] = {"campaign_duel_music", NULL, "MEMORIES_CAMPAIGN_DUEL_MUSIC", NULL, 0, 0, 1},
     /* Help > updates (update_check.h): look for a newer release at start
      * (on unless the player turns it off: it only tells, never installs)
      * and count pre-releases as newer. */
@@ -513,7 +516,7 @@ int Settings_InReplay(SettingId id)
     case SET_CARD_DROPS: case SET_DECK_SLOTS: case SET_CHEAT_LIFE_POINTS: case SET_CHEAT_SHOW_HAND:
     case SET_CHEAT_FREE_SPENDING: case SET_CARD_BROWSE: case SET_JP_BUTTONS: case SET_LANGUAGE:
     case SET_LIBRARY_ALL_CARDS: case SET_LIBRARY_FOLD_VARIANTS: case SET_BUILD_DECK_FOLD_VARIANTS:
-    case SET_CARD_PASSWORDS: case SET_OPPONENT_NAME: case SET_SKIP_INTRO:
+    case SET_CARD_PASSWORDS: case SET_OPPONENT_NAME: case SET_SKIP_INTRO: case SET_CAMPAIGN_DUEL_MUSIC:
     case SET_ASPECT: case SET_DUEL_HUD_EDGES: case SET_HD_TEXT:
         return 1;
     default:

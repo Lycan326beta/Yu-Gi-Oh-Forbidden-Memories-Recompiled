@@ -20,8 +20,10 @@
 #include "../../game/display_object_system.h"
 #ifdef MEMORIES_PC
 #include "pc/free_duel/duelists.h"
+#include "pc/free_duel/campaign_music.h"
 #include "pc/free_duel/page_box.h"
 #include "pc/cards/tables.h"
+#include "pc/platform/settings.h"
 #include "pc/text/language.h"
 
 /* Which page of forty the grid shows, and the duelist a cell stands for on it.
@@ -843,6 +845,21 @@ void FreeDuel_UpdateScreen(void)
                 gFreeDuel_bCursorColumn,
 #endif
             0x6000, 0x6000);
+#ifdef MEMORIES_PC
+        /* Audio > Campaign music in Free Duel: the opponent's campaign songs
+           -- its duel's and its animated battle's -- in place of the Free
+           Duel ones Main_StartDuel just set (pc/free_duel/campaign_music.c).
+           The campaign takes them from the story's duel record and the
+           opponent id (Text_StartCampaignDuel); a mod's duelist, and one
+           without a campaign duel, keeps the Free Duel songs. */
+        if (Settings_Get(SET_CAMPAIGN_DUEL_MUSIC)) {
+            const int opponent = cell_duelist(gFreeDuel_bCursorRow * FREE_DUEL_GRID_COLUMN_COUNT +
+                                              gFreeDuel_bCursorColumn);
+            gDuel_wBgmId = (u16)CampaignMusic_ForDuelist(opponent, gDuel_wBgmId);
+            gDuel_wAnimatedBattleBgmCommand =
+                (u16)CampaignMusic_BattleForDuelist(opponent, gDuel_wAnimatedBattleBgmCommand);
+        }
+#endif
         gDuel_bPostDuelMainMode = MAIN_MODE_FREE_DUEL;
         gMain_bActiveModeState = MAIN_MODE_DUEL;
     }

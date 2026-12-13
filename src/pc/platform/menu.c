@@ -217,7 +217,8 @@ static Menu menus[MENU_COUNT] = {
                {"Mute on focus loss", 0, ITEM_CHECK, 0, SET_MUTE_ON_FOCUS_LOSS},
                {"Console sound (Gaussian)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 0, ITEM_GROUP_BREAK},
                {"Sharper sound (cubic)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 1},
-               {"Reverb", 0, ITEM_CHECK, 0, SET_AUDIO_REVERB, 0, ITEM_GROUP_BREAK}}, 9},
+               {"Reverb", 0, ITEM_CHECK, 0, SET_AUDIO_REVERB, 0, ITEM_GROUP_BREAK},
+               {"Campaign music in Free Duel", 0, ITEM_CHECK, 0, SET_CAMPAIGN_DUEL_MUSIC}}, 10},
     /* Game speed scales the game clock (music keeps its tempo); the frame
      * rate is how many of those game frames reach the window. Tab holds 400%. */
     {"Game", {{"Controls...", 0, ITEM_ACTION, ACT_CONTROLS, -1},

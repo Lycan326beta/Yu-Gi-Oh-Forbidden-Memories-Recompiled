@@ -128,3 +128,72 @@ parameter view did; the request declaration stays s32/s32. All casts, widths, de
 reloads, source gates, masks, constants, storage and queue behavior
 remain; the frontend source stays untouched. The shared byte's name now
 describes this default-argument role, not a duration or CD timing effect.
+
+## The campaign's duel song, by opponent
+
+A campaign duel's song is not the opponent's: Text_StartCampaignDuel
+(`src/game/duel_effect_text.c`) reads it from the story script's duel record,
+`F8 0D <opponent> <win> <loss> <terrain> <song lo> <song hi>`, and stores it
+in `gDuel_wBgmId`. The opponent id only picks the animated battle's command
+(`0x7280` for 9-16, `0x7290` for 17, `0x72B0` for 38, `0x72A0` otherwise).
+Free Duel plays `0x7270` for every opponent (`Main_StartDuel`, `src/game/
+duel_scene.c`), and its grid `0x72C0` (`FreeDuel_Init`). Audio > Campaign
+music in Free Duel (`campaign_duel_music`, off by default) makes a duel from
+the grid play the opponent's campaign song instead
+(`src/pc/free_duel/campaign_music.c`, read in the Free Duel overlay right
+after `Main_StartDuel`).
+
+How the table was obtained: every `F8 0D` record of the retail US text bank
+was read out (`notes/pc-port-symbol-evidence.csv`, the BGM command rows), and
+the same records in the five PAL text packs under `languages/` were listed and
+compared with a script over each `f8 0D` command: every opponent that has a
+record has one song, and all five packs agree. A duelist with several records
+(Jono, the villagers, the mages) has the same song in each, so the rule "the
+song of its last campaign duel" gives the same table. The line is the first
+record in `languages/en-eu.txt`.
+
+| id | opponent | song | line |
+|---:|---|---:|---:|
+| 1 | Simon Muran | 0x7200 | 820 |
+| 2 | Teana | 0x7200 | 1005 |
+| 3 | Jono | 0x7200 | 1073, 1225 |
+| 4 | Villager 1 | 0x7200 | 1022 |
+| 5 | Villager 2 | 0x7200 | 1035 |
+| 6 | Villager 3 | 0x7200 | 1049 |
+| 7 | Seto | 0x7240 | 1103 |
+| 8 | Heishin | 0x7230 | 1450, 1486 |
+| 9 | Rex Raptor | 0x71D0 | 1548 |
+| 10 | Weevil Underwood | 0x71D0 | 1567 |
+| 11 | Mai Valentine | 0x71D0 | 1586 |
+| 12 | Bandit Keith | 0x71D0 | 1603 |
+| 13 | Shadi | 0x71E0 | 1680 |
+| 14 | Yami Bakura | 0x71E0 | 1707 |
+| 15 | Pegasus | 0x71E0 | 1729 |
+| 16 | Isis | 0x71E0 | 1748 |
+| 17 | Kaiba | 0x71F0 | 1771 |
+| 18 | Mage Soldier | 0x7210 | 1836 |
+| 19 | Jono 2nd | 0x7200 | 2350 |
+| 20 | Teana 2nd | 0x7200 | 2353 |
+| 21 | Ocean Mage | 0x7210 | 2778 |
+| 22 | High Mage Secmeton | 0x7220 | 2814 |
+| 23 | Forest Mage | 0x7210 | 2832 |
+| 24 | High Mage Anubisius | 0x7220 | 2869 |
+| 25 | Mountain Mage | 0x7210 | 2886 |
+| 26 | High Mage Atenza | 0x7220 | 2920 |
+| 27 | Desert Mage | 0x7210 | 2939 |
+| 28 | High Mage Martis | 0x7220 | 2972 |
+| 29 | Meadow Mage | 0x7210 | 2988 |
+| 30 | High Mage Kepura | 0x7220 | 3028 |
+| 31 | Labyrinth Mage | 0x7210 | 2594 |
+| 32 | Seto 2nd | 0x7240 | 2703 |
+| 33 | Guardian Sebek | 0x7220 | 3061 |
+| 34 | Guardian Neku | 0x7220 | 3073 |
+| 35 | Heishin 2nd | 0x7230 | 3088 |
+| 36 | Seto 3rd | 0x7240 | 3127 |
+| 37 | DarkNite | 0x7250 | 3206 |
+| 38 | Nitemare | 0x7260 | 3224 |
+
+Deck Build (0) and Duel Master K (39) have no campaign record -- Duel Master K
+is Free-Duel-only -- so they keep the Free Duel song, as does a duelist a mod
+adds, which has no campaign duel at all. A mod's replacement of a stock
+duelist is that duelist, so it gets its song.
