@@ -2835,7 +2835,10 @@ too, so it gets `reset`, its `register_state` buffer back and the `LOAD/AFTER`
 event, [replays.md](replays.md#jumping-in-a-replay); and before that load the
 mod's own `open_data` folder of the play is put back as it was at the checkpoint:
 a file it wrote since is written back or removed, so a mod that reads its file
-again after `reset` reads what it read then) and `shutdown`.
+again after `reset` reads what it read then) and `shutdown`. Inside `LOAD/AFTER`
+the game's clock stands still: a mod can load there what it had in the saved
+game (3D Monsters' models) without taking a frame of it. One that waits for a
+VBlank there gets it, and the clock goes on from then.
 
 The host table is what a mod is given: `log`/`log_enabled`, `open_asset` (a
 file the mod ships), `open_data` (the mod's own file in the user directory,

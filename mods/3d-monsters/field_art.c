@@ -86,6 +86,17 @@ void FieldArt_Reset(void)
     }
 }
 
+/* The glow's pulse and the cache go by it: a save state keeps it (field_models.c, Saved). */
+unsigned FieldArt_Frame(void)
+{
+    return frame;
+}
+
+void FieldArt_SetFrame(unsigned value)
+{
+    frame = value;
+}
+
 static void say(const char *format, ...)
 {
     char message[512];

@@ -212,6 +212,29 @@ static void module_dropped(void);
 static int fight_moved;
 static ViewState fight_view;
 
+/* What a save state keeps of the mod (register_state): the monsters standing
+ * on the field, the summons under way and the counters the glow and the cache
+ * go by. A load puts them back (restore), models and all, so that its first
+ * frame draws what the game that saved it drew next; before, the models were
+ * read again at that frame, which took it a VBlank each, and a replay parted
+ * there from its recording (notes/replays.md). A fight is not in it: a load
+ * into one drops it, as reset does. No pointers, and the same layout in every
+ * build: a state's bytes are the file's. */
+#define SAVED_VERSION 1
+typedef struct {
+    s32 card, position;          /* 0 for a free entry */
+    u32 used, packet_bytes;
+    s32 scale, natural, raw[3], body[3];
+} SavedMonster;
+typedef struct {
+    u32 made;                    /* 1 once a save filled it */
+    u32 frame, art_frame;
+    SavedMonster monsters[CACHE]; /* by cache entry, which is the arena and the bank */
+    struct { s32 card, landed, y; u32 settled, elapsed; } summons[SUMMON_ZONES];
+} Saved;
+static Saved saved;
+_Static_assert(sizeof(Saved) == 12 + CACHE * 48 + SUMMON_ZONES * 20, "the saved state has padding");
+
 static void reset(void)
 {
     int i;
@@ -526,6 +549,22 @@ static int load_monster(Monster *monster, int card, int position)
 
 static void fit(Monster *monster);
 
+/* The entry's own arena and bank. 0 without an arena. */
+static int own_room(Monster *monster)
+{
+    if (!monster->arena) {
+        uintptr_t wanted = ARENA_BASE + (unsigned)(monster - cache) * ARENA_SIZE;
+        u8 *got = host->map_fixed(host, wanted, ARENA_SIZE);
+        if (!got) {
+            say("no arena at %p\n", (void *)wanted);
+            return 0;
+        }
+        monster->arena = got;
+    }
+    monster->bank = (int)(monster - cache) + 1;
+    return 1;
+}
+
 static Monster *acquire(int card, int position, int tag)
 {
     Monster *monster = NULL;
@@ -545,16 +584,9 @@ static Monster *acquire(int card, int position, int tag)
             monster = &cache[i];
         }
     }
-    if (!monster->arena) {
-        uintptr_t wanted = ARENA_BASE + (unsigned)(monster - cache) * ARENA_SIZE;
-        u8 *got = host->map_fixed(host, wanted, ARENA_SIZE);
-        if (!got) {
-            say("no arena at %p\n", (void *)wanted);
-            return NULL;
-        }
-        monster->arena = got;
+    if (!own_room(monster)) {
+        return NULL;
     }
-    monster->bank = (int)(monster - cache) + 1;
     monster->card = 0;
     monster->tag = tag;
     monster->battle_scale = 0;
@@ -2972,6 +3004,80 @@ static void draw_card(void *record, POLY_GT4 *prim, POLY_FT4 *sprite, s32 *color
     original(record, prim, sprite, color);
 }
 
+static void keep(void)
+{
+    int i;
+    memset(&saved, 0, sizeof(saved));
+    saved.made = 1;
+    saved.frame = frame;
+    saved.art_frame = FieldArt_Frame();
+    for (i = 0; i < CACHE; i++) {
+        const Monster *monster = &cache[i];
+        SavedMonster *to = &saved.monsters[i];
+        if (!monster->card || monster->tag) continue;   /* a fighter's goes with its fight */
+        to->card = monster->card;
+        to->position = monster->position;
+        to->used = monster->used;
+        to->packet_bytes = monster->packet_bytes;
+        to->scale = monster->scale;
+        to->natural = monster->natural;
+        to->raw[0] = monster->raw_x, to->raw[1] = monster->raw_y, to->raw[2] = monster->raw_z;
+        to->body[0] = monster->body_x, to->body[1] = monster->body_y, to->body[2] = monster->body_z;
+    }
+    for (i = 0; i < SUMMON_ZONES; i++) {
+        saved.summons[i].card = summons[i].card;
+        saved.summons[i].landed = summons[i].landed;
+        saved.summons[i].y = summons[i].y;
+        saved.summons[i].settled = summons[i].settled;
+        saved.summons[i].elapsed = summons[i].elapsed;
+    }
+}
+
+/* After reset, which emptied the cache. The host holds the clock meanwhile
+ * (Platform_ClockHold), so the loader's waits take no time of the game. fit is
+ * not run: it measures by sorting the monster into the frame's packets, and
+ * those are the state's, drawn by its next frame. */
+static void restore(void)
+{
+    static ModelSlot borrowed; /* the loader works in the game's slot 0 */
+    int i;
+    if (!saved.made) return;
+    borrowed = gModel_aSlots[0];
+    for (i = 0; i < CACHE; i++) {
+        const SavedMonster *from = &saved.monsters[i];
+        Monster *monster = &cache[i];
+        if (from->card <= 0 || from->scale <= 0 || !own_room(monster) ||
+            !load_monster(monster, from->card, from->position != 0)) {
+            monster->card = 0;   /* drawn again, it is read then, as it always was */
+            continue;
+        }
+        monster->tag = 0;
+        monster->battle_scale = 0;
+        monster->used = from->used;
+        monster->packet_bytes = from->packet_bytes;
+        monster->scale = from->scale;
+        monster->natural = from->natural;
+        monster->raw_x = from->raw[0], monster->raw_y = from->raw[1], monster->raw_z = from->raw[2];
+        monster->body_x = from->body[0], monster->body_y = from->body[1], monster->body_z = from->body[2];
+    }
+    gModel_aSlots[0] = borrowed;
+    for (i = 0; i < SUMMON_ZONES; i++) {
+        summons[i].card = saved.summons[i].card;
+        summons[i].landed = saved.summons[i].landed;
+        summons[i].y = saved.summons[i].y;
+        summons[i].settled = saved.summons[i].settled;
+        summons[i].elapsed = saved.summons[i].elapsed;
+    }
+    frame = saved.frame;
+    FieldArt_SetFrame(saved.art_frame);
+}
+
+static void state_event(MemoriesModEvent *event)
+{
+    if (event->type == MEMORIES_EVENT_SAVE && event->phase == MEMORIES_BEFORE) keep();
+    if (event->type == MEMORIES_EVENT_LOAD && event->phase == MEMORIES_AFTER) restore();
+}
+
 int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
 {
     if (from->api < 2) {
@@ -2984,6 +3090,11 @@ int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
     mod->applied = applied;
     FieldArt_Init(from);
     FightSounds_Init(from);
+    if (from->api >= 3 && (!from->register_state(from, &saved, sizeof(saved), SAVED_VERSION) ||
+                           !from->subscribe(from, MEMORIES_EVENT_SAVE, 0, state_event) ||
+                           !from->subscribe(from, MEMORIES_EVENT_LOAD, 0, state_event))) {
+        say("the save states will not keep the field's monsters\n");
+    }
     /* Hooks arrived in mod API 4; without one the summon still grows the
      * monster, over its card. */
     if (from->api >= 4 && !original_card &&

@@ -618,8 +618,13 @@ static void apply(void)
     Mods_Reset(); /* another game: whatever the mods were holding is not it */
     AudioReplace_StateLoaded(); /* replacement sounds are not in the state: the song restarts */
     {
+        /* A mod loads here what it had in the saved game (3D Monsters' models), and the loader polls the
+         * clock: held, that takes no time of the game. */
         MemoriesModEvent event = {MEMORIES_EVENT_LOAD, MEMORIES_AFTER, 0, 0, 0, 0, 0};
+        PlatformClock clock;
+        Platform_ClockHold(&clock);
         Mods_Dispatch(&event);
+        Platform_ClockRelease(&clock);
     }
     fprintf(stderr, "memories-pc: state loaded\n");
     const int value = LibEtc_StateResumed(); /* the fields VSync(0) reports, as for the game that saved it */
