@@ -424,7 +424,7 @@ class FramesPage(ttk.Frame):
             box.bind("<FocusOut>", lambda e, k=key: self.typed(k))
             self.rows[key] = (form.grid_slaves(row=row, column=0)[0], box)
         actions = ttk.Frame(form)
-        self.choose = ttk.Button(actions, text="Choose PNG...", command=self.choose_image)
+        self.choose = ttk.Button(actions, text="Choose image...", command=self.choose_image)
         self.choose.pack(side="left")
         self.remove = ttk.Button(actions, text="Remove image", command=self.remove_image)
         self.remove.pack(side="left", padx=(4, 0))
