@@ -79,6 +79,11 @@ int Platform_AskedModsFolderAccess(char *why, size_t why_size);
 struct HdNet;
 const struct HdNet *Platform_HdNet(void);
 void Platform_OpenControls(void);
+/* Starts editing the on-screen touch controls' layout over the game (View >
+ * Touch controls > Edit touch layout, touch_pad.h): the game pauses under
+ * it, and its Done or Cancel gives the clock back. Nothing where there is
+ * no touch pad (the x11 backend). */
+void Platform_EditTouchLayout(void);
 /* Show a folder in the system's file manager; 0 on success. */
 int Platform_OpenFolder(const char *path);
 /* Open a web address in the player's browser; 0 on success. */

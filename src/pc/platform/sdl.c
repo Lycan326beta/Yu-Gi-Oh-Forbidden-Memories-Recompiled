@@ -144,6 +144,14 @@ static volatile uint16_t wheel_now;
  * until it comes up). */
 static volatile uint16_t touch_bits;
 static int touch_mouse_on_pad;
+/* Editing the touch layout (touch_pad.h, Platform_EditTouchLayout): an edit
+ * was begun and not settled yet, the clock the game had, to give it back, and
+ * how the window was held (1 portrait). */
+static int touch_edit_open, touch_edit_clock, touch_edit_portrait;
+static void touch_edit_settle(void);
+static void save_touch_layout(void);
+static void load_touch_layout(void);
+static int touch_layout_loaded;
 static int pointer_x, pointer_y, pointer_inside, cursor_hidden;
 /* The mouse for a mod that steers with it (mod API 23, Mods_SetMouse): the
  * motion gathered since the mod last asked and the buttons held, over the
@@ -1678,6 +1686,18 @@ static void relayout(void)
     layout.win_w = window_w;
     layout.win_h = window_h;
     if (TouchPad_Layout(window_w, window_h, menu)) menu_dirty = 1;
+    /* The player's own touch layout, read once the window's size is known. */
+    if (!touch_layout_loaded) {
+        touch_layout_loaded = 1;
+        load_touch_layout();
+    }
+    /* Turned over (or resized across) while editing: the edit is of the layout
+     * held one way, so it ends with Cancel, as the keys' Back does. */
+    if (TouchPad_Editing() && touch_edit_portrait != (window_h > window_w)) {
+        TouchPad_EditEnd(0);
+        touch_edit_settle();
+        menu_dirty = 1;
+    }
     if (Panel_Shown()) layout_panel();
     layout.pixel_x = (float)output_w / (float)window_w;
     layout.pixel_y = (float)output_h / (float)window_h;
@@ -1999,6 +2019,11 @@ static void draw_overlay(int *x, int *y, int *w, int *h)
      * Without the pad they keep their place in Hud_Draw. */
     if (TouchPad_Shown()) Hud_DrawMods(&canvas);
     TouchPadArt_Draw(&canvas, &tx, &ty, &tw, &th); /* under the menu and the HUD */
+    if (TouchPad_Editing()) { /* the edit's frames, controls and hint, over every button */
+        int ex, ey, ew, eh;
+        TouchPadArt_DrawEdit(&canvas, &ex, &ey, &ew, &eh);
+        bounds_grow(&tx, &ty, &tw, &th, ex, ey, ew, eh);
+    }
     /* The save and deck slot menus keep between the pad's columns (they are
      * played with the pad) and below its top row, and below the bar while
      * it shows (pushing the picture down or drawn over it); from the top
@@ -2749,6 +2774,11 @@ static void pump(void)
             update_display_refresh();
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            if (TouchPad_Editing()) { /* the edit ends with Cancel, as Back does */
+                TouchPad_EditEnd(0);
+                touch_edit_settle();
+                menu_dirty = 1;
+            }
             if(!controls_window)ControlsRuntime_ResetKeys(); mouse_bits=wheel_now=0;wheel_frames=0;
             /* host->mouse's buttons too: a release away from the window is never seen */
             mouse_held = 0;
@@ -2807,6 +2837,21 @@ static void pump(void)
             if (event.key.repeat) {
                 break;
             }
+            /* Editing the touch layout: the keys are the edit's. Enter (or
+             * the pad's Cross) is Done, Escape (or Circle, or Android's Back)
+             * is Cancel, R resets, + and - resize the selected button.
+             * Nothing else reaches the game, which is paused under it. */
+            if (TouchPad_Editing()) {
+                if (down && (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_X)) TouchPad_EditEnd(1);
+                else if (down && (key == SDLK_ESCAPE || key == SDLK_C || key == SDLK_AC_BACK)) TouchPad_EditEnd(0);
+                else if (down && key == SDLK_R) TouchPad_EditPress(TOUCH_EDIT_RESET);
+                else if (down && (key == SDLK_PLUS || key == SDLK_EQUALS || key == SDLK_KP_PLUS))
+                    TouchPad_EditPress(TOUCH_EDIT_LARGER);
+                else if (down && (key == SDLK_MINUS || key == SDLK_KP_MINUS)) TouchPad_EditPress(TOUCH_EDIT_SMALLER);
+                touch_edit_settle();
+                menu_dirty = 1;
+                break;
+            }
             /* Alt+Enter (either Enter), beside the Fullscreen binding. The
              * press stops here, so the Enter under Alt never reaches the pad
              * as Start; Alt itself is a reserved modifier (controls.c). */
@@ -2850,7 +2895,8 @@ static void pump(void)
     if (mods_window && ModsWindow_Tick()) mods_dirty = 1; /* the folder picker's answer */
     if (mods_window && mods_dirty) draw_mods();
     mods_dirty = 0;
-    if (TouchPad_SetMode(Settings_Get(SET_TOUCH_PAD))) menu_dirty = 1;
+    /* A pad set to hide shows while its layout is edited. */
+    if (TouchPad_SetMode(TouchPad_Editing() ? TOUCH_PAD_SHOW : Settings_Get(SET_TOUCH_PAD))) menu_dirty = 1;
     if (TouchPad_SetStyle(Settings_Get(SET_TOUCH_STYLE))) menu_dirty = 1;
     /* Once per pump, after every event of it: SDL delivers a tap as finger
      * events and mouse events made of them, and the pad yielding or coming
@@ -2860,26 +2906,30 @@ static void pump(void)
      * slot); SPEED steps Game speed through x1 to x4, back to x1 after x4 or
      * from any other speed, and saves it as the menu does. While a menu, a
      * notice or the bar drawn over the picture is up, the pad steps aside
-     * (touch_pad.h). */
-    if (TouchPad_TakeMenu()) {
+     * (touch_pad.h). While the layout is edited nothing else fires: the pad is
+     * the edit's, and the game is paused under it. */
+    if (!TouchPad_Editing() && TouchPad_TakeMenu()) {
         if (TouchPad_Style() == TOUCH_STYLE_SIMPLE) Menu_OpenAt(MENU_BAR_GAME);
         else Menu_Open();
         menu_dirty = 1;
     }
-    if (TouchPad_TakeStates()) {
+    if (!TouchPad_Editing() && TouchPad_TakeStates()) {
         Menu_OpenAt(MENU_BAR_FILE);
         menu_dirty = 1;
     }
-    if (TouchPad_TakeSpeed()) {
+    if (!TouchPad_Editing() && TouchPad_TakeSpeed()) {
         int speed = Settings_Get(SET_SPEED);
         Settings_Set(SET_SPEED, speed >= 100 && speed < 400 ? (speed / 100 + 1) * 100 : 100);
         Settings_Save();
         menu_dirty = 1;
     }
     update_menu_visibility();
-    if (TouchPad_Block(Menu_IsOpen() || Menu_NoticeShown() || (bar_overlays() && menu_visible) || Panel_Shown()))
+    /* The edit is its own overlay: it is not blocked by the menus, and none
+     * is open under it (opening one ends it, below). */
+    if (!TouchPad_Editing() &&
+        TouchPad_Block(Menu_IsOpen() || Menu_NoticeShown() || (bar_overlays() && menu_visible) || Panel_Shown()))
         menu_dirty = 1;
-    touch_bits = TouchPad_Update();
+    touch_bits = TouchPad_Editing() ? 0 : TouchPad_Update();
     {
         int focused = window && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
         int relative = mouse_wanted && focused && !Menu_IsOpen() && !Menu_NoticeShown() && !Panel_Shown() &&
@@ -2887,9 +2937,22 @@ static void pump(void)
         if (relative != mouse_relative) set_mouse_relative(relative);
     }
     Gamepad_Poll(current_frame);
-    if (HostActions_Run(&quit)) menu_dirty = 1;
+    /* The keys and shortcuts are the edit's while it lasts: nothing of them runs. */
+    if (!TouchPad_Editing() && HostActions_Run(&quit)) menu_dirty = 1;
     /* While a player's replay plays, the pad is its remote (replay_remote.h), unless a menu, a notice or a panel has it. */
-    if (ReplayRemote_Poll(Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown())) menu_dirty = 1;
+    if (!TouchPad_Editing() && ReplayRemote_Poll(Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown())) menu_dirty = 1;
+    /* An overlay or a menu opened under the edit ends it (Cancel). */
+    if (TouchPad_Editing() &&
+        (Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown() || (bar_overlays() && menu_visible))) {
+        TouchPad_EditEnd(0);
+        touch_edit_settle();
+        menu_dirty = 1;
+        if (!TouchPad_Editing() &&
+            TouchPad_Block(Menu_IsOpen() || Menu_NoticeShown() || (bar_overlays() && menu_visible) || Panel_Shown()))
+            menu_dirty = 1;
+    }
+    /* Done or Cancel (the controls, a key, Back): the clock back, and the layout kept if Done. */
+    touch_edit_settle();
     /* A notice answers a controller and keeps the game's input at rest. */
     ControlsRuntime_Hold(Menu_NoticeShown());
     if (Menu_NoticePad(ControlsRuntime_TakePadPresses() | TouchPad_TakePresses(), &quit)) menu_dirty = 1;
@@ -4340,6 +4403,78 @@ int Platform_CopyText(const char *text)
 }
 void Platform_OpenMods(void) { Memories_OnHostStack(open_mods_on_host, NULL); }
 void Platform_OpenControls(void) { Memories_OnHostStack(open_controls_on_host, NULL); }
+
+/* View > Touch controls > Edit touch layout: the pad over the game, outlined
+ * and edited by touch or key (the pump's), with the clock stopped, and given
+ * back as it was when Done or Cancel ends it. The menu this comes from still
+ * blocks the pad, so the edit unblocks it; a pad set to hide shows for the
+ * edit and is hidden again after, by the pump. */
+void Platform_EditTouchLayout(void)
+{
+    if (TouchPad_Editing()) return;
+    TouchPad_Block(0);
+    TouchPad_SetMode(TOUCH_PAD_SHOW);
+    if (!TouchPad_EditBegin()) return;
+    touch_edit_open = 1;
+    touch_edit_portrait = layout.win_h > layout.win_w;
+    touch_edit_clock = Platform_ClockRate();
+    if (touch_edit_clock) Platform_SetClockRate(0);
+    menu_dirty = 1;
+}
+
+/* The edit is over (Done, Cancel, Reset through its controls, a key, Back, a
+ * lost focus, a turned screen or a menu): the clock back, and the layout saved
+ * if Done kept it. Called once per pump and after each key. */
+static void touch_edit_settle(void)
+{
+    if (!touch_edit_open || TouchPad_Editing()) return;
+    touch_edit_open = 0;
+    if (touch_edit_clock) {
+        Platform_SetClockRate(touch_edit_clock);
+        touch_edit_clock = 0;
+    }
+    if (TouchPad_TakeKept()) save_touch_layout();
+    menu_dirty = 1;
+}
+
+/* `touch_<style>_<l|p>_<button>`: one named setting for each button's word
+ * (settings.h, Settings_SetNamed), only for the ones set: a word 0 is removed,
+ * so the file keeps what the player made and nothing for the untouched. */
+static void touch_layout_key(char *key, size_t size, int style, int portrait, int button)
+{
+    snprintf(key, size, "touch_%s_%s_%d", style == TOUCH_STYLE_SIMPLE ? "simple" : "game", portrait ? "p" : "l", button);
+}
+
+static void save_touch_layout(void)
+{
+    int style, portrait, b;
+    char key[48];
+    for (style = 0; style < 2; style++) {
+        for (portrait = 0; portrait < 2; portrait++) {
+            for (b = 0; b < TOUCH_BUTTONS; b++) {
+                int word = TouchPad_LayoutWord(style, portrait, (TouchButton)b);
+                touch_layout_key(key, sizeof(key), style, portrait, b);
+                if (word) Settings_SetNamed(key, word);
+                else Settings_RemoveNamed(key);
+            }
+        }
+    }
+    Settings_Save();
+}
+
+static void load_touch_layout(void)
+{
+    int style, portrait, b;
+    char key[48];
+    for (style = 0; style < 2; style++) {
+        for (portrait = 0; portrait < 2; portrait++) {
+            for (b = 0; b < TOUCH_BUTTONS; b++) {
+                touch_layout_key(key, sizeof(key), style, portrait, b);
+                TouchPad_SetLayoutWord(style, portrait, (TouchButton)b, Settings_GetNamed(key, 0));
+            }
+        }
+    }
+}
 void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int h, int rgb24)
 {
     PresentCall call = {vram, {stride, x, y, w, h, rgb24, 0}, NULL, 0};

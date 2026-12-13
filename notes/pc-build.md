@@ -431,6 +431,24 @@ Japanese buttons does not exchange, and a tap shorter than a frame counts
 once. Hidden, it draws nothing and takes no touch. `MEMORIES_SDL_SCRIPT`'s
 `tap:x:y`, `fdown:x:y` and `fup:x:y` put a finger there, which is how both
 layouts and the top row were checked in a window.
+
+**Edit touch layout** (View > Touch controls) moves and resizes the buttons
+over the game, which pauses under it (its clock stops, and comes back as it
+was). A finger on a button drags it, two pinch the selected one, and a row
+placed where it covers the fewest buttons has **Done** (keep), **Cancel** (as it was when the
+edit began), **Reset** (this style and orientation's own layout), **-** and
+**+** (a step smaller or larger). Enter is Done, Escape or Android's Back is
+Cancel, R resets, + and - resize. Each button, style and orientation keeps
+one int (`TouchPad_LayoutWord`): 0 untouched, else 1 + cx (10 bits), cy (10
+bits) and size (9 bits), cx and cy the middle in thousandths of the window's
+width and height and the size a percent of the button's own (50 to 250). The
+D-pad is one piece, and the face buttons' too (what takes a touch grows with
+them); a place that another screen does not have is moved to the nearest one
+on it. The words are kept as named settings,
+`touch_<style>_<l|p>_<button>`, only for the ones set, read at the start and
+written at Done. The edit is of one orientation: the window losing its
+focus, being turned over or a menu opening ends it with Cancel.
+
 While a menu, a notice or a bar drawn over the picture is up, the pad
 steps aside (`TouchPad_Block`: it draws nothing, takes no touch and lets
 go of what it held), so their rows and buttons are the finger's; it is

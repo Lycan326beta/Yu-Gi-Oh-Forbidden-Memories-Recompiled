@@ -112,7 +112,7 @@ enum {
     CHECK_HUD, CHECK_HUD_FULL, RADIO_STATE_SLOT, ACT_UNLOCK_FREE_DUELISTS, ACT_RESET_COLOR,
     ACT_CHECK_UPDATES, ACT_RELEASES, ACT_VERSION, ACT_SET_STARCHIPS, RADIO_LANGUAGE, ACT_SYSTEM_INFO, ACT_JUMP,
     ACT_RECORD_REPLAY, ACT_PLAY_REPLAY, ACT_STOP_REPLAY, ACT_RECORD_BOOT, ACT_REPLAY_REMOTE, ACT_MY_REPLAY,
-    ACT_EXPORT_SAVES, ACT_IMPORT_SAVES,
+    ACT_EXPORT_SAVES, ACT_IMPORT_SAVES, ACT_EDIT_TOUCH,
     CHECK_TRACE = 300  /* value is a LogChannel */
 };
 
@@ -379,7 +379,8 @@ static Menu submenus[SUB_COUNT] = {
                         {"Opacity: style's own", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 0, ITEM_GROUP_BREAK},
                         {"Opacity 25%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 25},
                         {"Opacity 50%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 50},
-                        {"Opacity 75%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 75}}, 9},
+                        {"Opacity 75%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 75},
+                        {"Edit touch layout", 0, ITEM_ACTION, ACT_EDIT_TOUCH, -1, 0, ITEM_GROUP_BREAK}}, 10},
     /* Android (android.c, Android_ApplyScreenRotation): turned over with the
      * phone by its sensor, or only as the system's auto-rotate allows. */
     {"Screen rotation", {{"Turn with the phone", 0, ITEM_RADIO, 0, SET_SCREEN_ROTATION, 0},
@@ -2735,6 +2736,9 @@ static void activate(const Item *item, int *quit)
     case ACT_REPLAY_REMOTE: ReplayRemote_Press(item->value, "File > Replay"); break;   /* as the pad's button: no host action */
     case ACT_MODS: Platform_OpenMods(); break;
     case ACT_CONTROLS: Platform_OpenControls(); break;
+    /* The pad itself, over the game: the menu closes, the game pauses under
+     * the edit, and Done or Cancel ends it (sdl.c). */
+    case ACT_EDIT_TOUCH: Platform_EditTouchLayout(); break;
     case ACT_SAVE_STATE: Memories_StateRequest(1, Platform_StateSlot()); break;
     case ACT_LOAD_STATE: Memories_StateRequest(2, Platform_StateSlot()); break;
     case ACT_SCREENSHOT: Platform_Screenshot(0); break;
