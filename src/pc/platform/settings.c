@@ -44,6 +44,9 @@ static const SettingInfo info[SET_COUNT] = {
     /* 1: the Build Deck's chest has one row for a card and its variants, L3 and R3 stepping through them
      * (build_deck_fold.h). Nothing differs while no mod adds a variant. */
     [SET_BUILD_DECK_FOLD_VARIANTS] = {"build_deck_fold_variants", NULL, "MEMORIES_BUILD_DECK_FOLD_VARIANTS", NULL, 1, 0, 1},
+    /* Game > Skip the intro movie: the title opens at once at start, and stays open when nobody presses a button
+     * (title_screen.c), as with a mod's "skip_intro". */
+    [SET_SKIP_INTRO] = {"skip_intro", NULL, "MEMORIES_SKIP_INTRO", NULL, 0, 0, 1},
     /* Help > updates (update_check.h): look for a newer release at start
      * (on unless the player turns it off: it only tells, never installs)
      * and count pre-releases as newer. */
@@ -510,12 +513,17 @@ int Settings_InReplay(SettingId id)
     case SET_CARD_DROPS: case SET_DECK_SLOTS: case SET_CHEAT_LIFE_POINTS: case SET_CHEAT_SHOW_HAND:
     case SET_CHEAT_FREE_SPENDING: case SET_CARD_BROWSE: case SET_JP_BUTTONS: case SET_LANGUAGE:
     case SET_LIBRARY_ALL_CARDS: case SET_LIBRARY_FOLD_VARIANTS: case SET_BUILD_DECK_FOLD_VARIANTS:
-    case SET_CARD_PASSWORDS: case SET_OPPONENT_NAME:
+    case SET_CARD_PASSWORDS: case SET_OPPONENT_NAME: case SET_SKIP_INTRO:
     case SET_ASPECT: case SET_DUEL_HUD_EDGES: case SET_HD_TEXT:
         return 1;
     default:
         return 0;
     }
+}
+
+int Settings_Default(SettingId id)
+{
+    return id >= 0 && id < SET_COUNT ? info[id].def : 0;
 }
 
 int Settings_IdForKey(const char *key)

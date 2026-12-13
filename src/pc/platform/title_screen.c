@@ -8,6 +8,7 @@
  * they show is a texture pack's (notes/modding.md). */
 #include "title_screen.h"
 #include "menu.h"
+#include "settings.h"
 #include "platform.h"
 #include "pc/cards/fusion_helper.h"
 #include "title_config.h"
@@ -57,7 +58,8 @@ int TitleScreen_Song(void)
 
 int TitleScreen_SkipMovie(void)
 {
-    int skip = TitleConfig_Load()->skip_movie; /* read on every entry: the title's update uses it */
+    /* Read on every entry: the title's update uses it. A mod's or the player's (Game > Skip the intro movie). */
+    int skip = TitleConfig_Load()->skip_movie || Settings_Get(SET_SKIP_INTRO);
     return TitleJump_Pending() ? 1 : skip;   /* on its way to another screen (title_jump.h) */
 }
 
@@ -169,7 +171,9 @@ int TitleScreen_Update(void)
         color = (u8 *)&prompt->rgb.word;
         color[0] = color[1] = color[2] = (u8)prompt_level;
     }
-    if (prompting && TitleConfig_Get()->idle_frames >= 0) prompt->field_34.h.field_36 = 0;
+    /* The game's own count to the intro again: not with a count of the mod's (below), and neither runs when the player
+     * has no intro to see. */
+    if (prompting && (TitleConfig_Get()->idle_frames >= 0 || Settings_Get(SET_SKIP_INTRO))) prompt->field_34.h.field_36 = 0;
 
     /* The menus' cursor and the choices the game would not make
      * (title_menu.h): the pad bits it took are the port's, and the game
@@ -197,7 +201,7 @@ int TitleScreen_Update(void)
         prompt_level = color[2];
         paint(prompt, TitleConfig_Get()->layers[2].tint, prompt_level);
     }
-    if (prompting && prompt_showing() && TitleConfig_Get()->idle_frames > 0 && ++idle >= TitleConfig_Get()->idle_frames) {
+    if (prompting && prompt_showing() && TitleConfig_Get()->idle_frames > 0 && !Settings_Get(SET_SKIP_INTRO) && ++idle >= TitleConfig_Get()->idle_frames) {
         idle = 0;
         return -2;
     }

@@ -906,13 +906,15 @@ static void apply_replay_mods(ReplayHeader *header, const char *recording)
 }
 
 /* The game's settings of a replay, laid over the player's for this run (settings.h, Settings_Override): every G
- * and P setting of the file's `F settings:` line. A key the line lacks (a file that predates a setting) stays
- * the player's. Its mods go the same way (apply_replay_mods). 0, or -1 with a notice when the file is no one to
+ * and P setting of the file's `F settings:` line. A key the line lacks (a file that predates a setting) plays at
+ * its default, the game as it was before it: Skip the intro movie of the player's would part a recording from
+ * boot at its first frames. Its mods go the same way (apply_replay_mods). 0, or -1 with a notice when the file is no one to
  * play: made by a newer format, or on the real-time clock, where each VBlank came at its own moment. */
 static int apply_replay_settings(const char *file, const char *recording)
 {
     ReplayHeader header;
     char *word, *next;
+    unsigned char told[SET_COUNT] = {0};
     int count = 0;
     if (read_header(recording, &header)) {
         free_header(&header);
@@ -949,7 +951,13 @@ static int apply_replay_settings(const char *file, const char *recording)
         id = Settings_IdForKey(word);
         if (id < 0 || !Settings_InReplay((SettingId)id)) continue;
         Settings_Override((SettingId)id, (int)strtol(equals + 1, NULL, 10));
+        told[id] = 1;
         count++;
+    }
+    if (count) {
+        int id;
+        for (id = 0; id < SET_COUNT; id++)
+            if (!told[id] && id != SET_LANGUAGE && Settings_InReplay((SettingId)id)) Settings_Override((SettingId)id, Settings_Default((SettingId)id));
     }
     fprintf(stderr, "memories-pc: replay: %d game settings follow the recording; the player's settings.txt is left "
                     "as it is\n", count);
