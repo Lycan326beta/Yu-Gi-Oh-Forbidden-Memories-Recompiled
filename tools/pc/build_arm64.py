@@ -119,6 +119,12 @@ HOST_HEAP_UNITS = {
     "src/pc/text/overlay_text.c",
     "src/pc/platform/settings.c",
     "src/pc/platform/android_report.c",
+    # The mods' sounds (issue #590): the songs and effects that replace the game's and the ones a code mod adds
+    # (host->sound_add), decoded. Only this unit's statics and the mixer, on the audio thread, point at them, and a
+    # load in the middle of a 3D Monsters fight took a fight's sound from under both. AudioReplace_Decode and
+    # _Convert give a block to their caller, which is this unit. Songs are loaded as a session starts, so the later
+    # tokens moved: REGIONS_FORMAT 5. (Their samples, tens of megabytes for a music mod, are in no state any more.)
+    "src/pc/audio/replace.c",
 }
 
 
