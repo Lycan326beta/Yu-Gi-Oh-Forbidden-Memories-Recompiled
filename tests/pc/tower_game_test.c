@@ -81,7 +81,13 @@ static int slot = 0;
 static unsigned tokens[SAVE_SLOT_COUNT] = {0x11111111, 0x22222222, 0x33333333};
 int SaveMenu_CurrentSlot(void) { return slot; }
 unsigned SaveSlots_Token(int at) { return at >= 0 && at < SAVE_SLOT_COUNT ? tokens[at] : 0; }
-int SaveSlots_ReadToken(int at, unsigned *token) { *token = SaveSlots_Token(at); return 0; }
+static unsigned kept_token;   /* a deleted save's, whose copy is still there */
+int SaveSlots_ProgressTokens(unsigned out[SAVE_SLOT_TOKENS])
+{
+    for (int at = 0; at < SAVE_SLOT_COUNT; at++) out[at] = tokens[at];
+    out[SAVE_SLOT_COUNT] = kept_token;
+    return SAVE_SLOT_COUNT + 1;
+}
 int Paths_User(char *out, size_t size, const char *relative)
 {
     return snprintf(out, size, "%s/%s", user, relative) >= (int)size;
@@ -424,6 +430,15 @@ static void beside_the_save(void)
     assert(gTower.progress.floor == 3);
     Tower_SaveLoaded(save);
     assert(gTower.progress.floor == 1 && gTower.progress.checkpoint == 1 && Tower_FloorCleared(&gTower.progress, 2));
+    /* The climb of a deleted save stays while its copy does (SaveSlots_Delete), and goes with it. */
+    kept_token = 0x88888888;
+    tokens[0] = 0x99999999;
+    Tower_SaveWritten(save);
+    assert(exists("tower/99999999.txt") && exists("tower/88888888.txt"));
+    kept_token = 0;
+    tokens[0] = 0xAAAAAAAA;
+    Tower_SaveWritten(save);
+    assert(exists("tower/AAAAAAAA.txt") && !exists("tower/99999999.txt") && !exists("tower/88888888.txt"));
 }
 
 int main(void)
