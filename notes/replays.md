@@ -829,10 +829,15 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
     provider gives no name reaches the Mods import, which hands a .zip holding `replay.json` and `recording.txt` at
     its top over to the replay path (`ImportJob_Replay`, `ModsWindow_SetReplayHandOver`) instead of refusing it as one
     with no mod (notes/mods-window.md, "Open with").
-- **Jumps.** No checkpoint is taken by default, the remote and the strip are
-  off, and the control channel's `seek` answers `err Jumping in a replay is
-  not on Android yet.` even when `MEMORIES_REPLAY_CHECKPOINT_EVERY` turns the
-  checkpoints on (which it may, to measure them).
+- **Jumps.** As on the desktop: a checkpoint every 600 VBlanks by default (64 MiB
+  of budget), File > Replay, the remote and the strip, and the control channel's `seek`.
+  Tried on the A22 (2026-12-12), a duel from here and a play from boot: ahead, back to a
+  checkpoint, to the end and back, and before the first checkpoint (the restart, through
+  `Restart.java`) all land on the recording's frames, the rest of the play in step. A jump
+  that loads takes 7 to 10 seconds there: 2.7 for the load's checks, 1.2 to apply it, the
+  rest is running on. With 3D Monsters and Hand Camera on, a load parts the play at its next
+  frame and the notice says so, at the same frames as on Windows ("A part at or below the
+  mark").
 - **A restart** (a recording from boot, a language, Apply & restart) ends a
   recording first and waits for its pack (`Recorder_BeforeRestart`), as on
   the desktop. The new process reads `environment.txt` again, so a control
@@ -890,9 +895,9 @@ and the player's remote (S3: the pad, File > Replay; below, "The remote") are in
   `MEMORIES_PLAY` of a recording.txt), not after the play ended or was stopped by a host action. It is the last thing a point does,
   after the hash check, the `A` and `P` lines and the end test, so a state that resumes in its VSync's caller never runs a
   point's lines twice.
-- Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks: by default **600** (10 s of game time) on the Windows game (i686 and x64)
-  and the Linux game, where the seek's gate runs; **0, off**, on macOS arm64 (untested: a load under the arm64 heap rule has never
-  run there) and Android (until jumps come there; a jump is refused there whatever the number). 0 turns them off anywhere, and with them the seek. The first is taken at the
+- Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks: by default **600** (10 s of game time) on the Windows game (i686 and x64),
+  the Linux game and Android; **0, off**, on macOS arm64 (untested: a load under the arm64 heap rule has never
+  run there). 0 turns them off anywhere, and with them the seek. The first is taken at the
   first point that can take one. A point that cannot (below) does not count: the next one is due again.
 - A play **from here** has its start state (`start.state`, unpacked in `.playing/`) as its first checkpoint, read into the store
   at the play's first point (counted in the budget, never thinned, its pages shared with the next one's) with what the
@@ -1109,7 +1114,7 @@ replay...'s is: the play is the replay's, in its own folder, not the player's ru
   the remote acted on stay out of the game while they are held (`ReplayRemote_GameMask`, which `Recorder_Pads` clears from a
   pad that is the viewer's again): a Start that unpaused the end, a Cross that stepped it, an arrow that jumped do not reach
   the game as its own presses. A play stopped by a host action or a failed restart has no remote: the pads are the game's
-  again, as before. Off on Android until A3.
+  again, as before. On Android too.
 - **File > Replay**: Back 10 s, Forward 10 s, To the start, Show timeline, enabled while the remote is on. They are the
   remote's presses (`ReplayRemote_Press`), not host actions: none ends the replay or cuts a running jump short.
 - **Seconds are VBlanks, a jump's target is a frame.** "10 s" is 600 VBlanks of the play (60 a second), from the VBlank of the
