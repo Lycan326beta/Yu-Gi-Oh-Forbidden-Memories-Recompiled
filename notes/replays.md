@@ -813,8 +813,8 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
     file whose start cannot load here is refused (`ReplayList_StartRefusal`, which unpacks its `start.state` and reads
     its chunks): another system's state ("This replay starts from a moment saved on Windows (32-bit), and plays only
     there. Replays recorded from boot play on every system."), and a translated state whose last region's identity is
-    not this build's `MEMORIES_STATE_REGIONS_FORMAT` (#563 raised it to 3 and #573 to 4, so a from-here file recorded before
-    either no longer loads on Android or macOS): "This replay was recorded by an older version of the game: it starts from a
+    not this build's `MEMORIES_STATE_REGIONS_FORMAT` (#563 raised it to 3, #573 to 4 and #590 to 5, so a from-here file recorded before
+    one of them no longer loads on Android or macOS): "This replay was recorded by an older version of the game: it starts from a
     moment saved during play, and such a start does not load in this version. Replays recorded from boot are not
     affected." A refused copy taken in is removed. Then the desktop's question (the missing mods' sentence included),
     and the restart through `replays/next.txt`.

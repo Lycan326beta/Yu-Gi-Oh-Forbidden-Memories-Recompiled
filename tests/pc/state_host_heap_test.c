@@ -1,22 +1,26 @@
-/* A start state loaded in another process frees no block that only a static
- * of src/pc points at (issue #573).
+/* A state load frees no block that only a static points at, in another
+ * process (issue #573) or in the one that saved it (issue #590).
  *
  * A static of src/pc is not in a state: a load leaves it as it was. A block of
- * the guest heap is, by its token: a load frees each live block whose token a
- * saved block meets, unless it is the same block (same token and length),
- * which it keeps and overwrites. A play from here began with blocks the
- * recording never had (the replay's hold on the settings, 0x6100 bytes), so
- * every later token moved and the load freed them all, the window's menu
- * layer among them, which GL went on reading. The units whose blocks only
+ * the guest heap is, by its token: a load moves each live block whose token a
+ * saved block meets to another token (it freed them, until #590), unless it
+ * is the same block, which it keeps and overwrites. A play from here began
+ * with blocks the recording never had (the replay's hold on the settings,
+ * 0x6100 bytes), so every later token moved and the load freed them all, the
+ * window's menu layer among them, which GL went on reading. The units whose blocks only
  * their statics hold are host-heap units now (tools/pc/build_arm64.py): their
  * blocks are plain malloc's, never registered, and the guest heap after them
  * starts as the recording's did.
  *
  * Here the "recording" has a mod's settings block on the guest heap and a
- * picture on the host heap; a "play" as before the fix has the settings hold
- * on the guest heap before them, and loses its settings block; a play as now
- * has it on the host heap and loses nothing: the block is kept in place, and
- * the host blocks are untouched. */
+ * picture on the host heap; a "play" as before #573 has the settings hold
+ * on the guest heap before them, and its settings block is not given the
+ * recording's values; a play as now has it on the host heap: the block is
+ * kept in place, and the host blocks are untouched.
+ *
+ * Then one process: a token is used again once its block is freed, so a block
+ * made after a save can be where one of the state's goes back (a 3D Monsters
+ * fight's sounds, between two loads). */
 #include "pc/guest/translated_state_memory.h"
 #include "pc/guest/translated_runtime.h"
 #include "pc/guest/state_io.h"
@@ -128,11 +132,193 @@ static void load(uint8_t *image, long size)
     Memories_NativeMemoryFree(pending);
 }
 
+static uint32_t token_of(const void *host)
+{
+    for (unsigned i = 0; i < GuestRuntime_RegionCount(); ++i)
+        if (GuestRuntime_Region(i)->host == (uintptr_t)host) return GuestRuntime_Region(i)->guest;
+    return 0;
+}
+
+static unsigned char *block(size_t length, int value)
+{
+    unsigned char *made = malloc(length);
+    assert(made);
+    memset(made, value, length);
+    GuestRuntime_RegisterAllocation(made, length);
+    return made;
+}
+
+static int filled(const unsigned char *at, size_t length, int value)
+{
+    for (size_t i = 0; i < length; i++)
+        if (at[i] != value) return 0;
+    return 1;
+}
+
+static void drop(void *at)
+{
+    assert(!GuestRuntime_UnregisterData(at));
+    free(at);
+}
+
+/* Loads in the process that saved. `length`: of the block a static holds,
+ * made where the saved one was. */
+static void same_process(size_t length)
+{
+    enum { SAVED = 4096 };
+    Process p = {0};
+    unsigned char *kept, *gone, *held, *back;
+    uint32_t token;
+    uint8_t *image, *second = NULL;
+    long size, second_size = 0;
+    unsigned regions;
+
+    start(&p, 0, 0);
+    kept = block(SAVED, 0x21);
+    gone = block(SAVED, 0x22);
+    token = token_of(gone);
+    p.game[0] = (uintptr_t)gone;
+    image = save(&p, &size);
+    memset(kept, 0x31, SAVED);   /* the same allocation: the load writes the saved bytes over it */
+    drop(gone);
+    if (length > SAVED) {        /* room for it: the next saved block is gone too */
+        drop(p.later);
+        p.later = NULL;
+    }
+    held = block(length, 0x44);  /* a static's, never in the state */
+    assert(token_of(held) == token);
+    if (length == SAVED) {       /* a state of its own, with the static's block at that token */
+        drop(p.later);
+        p.later = NULL;
+        p.game[0] = (uintptr_t)held;
+        second = save(&p, &second_size);
+    }
+
+    load(image, size);
+    assert(registered(held) && token_of(held) != token && filled(held, length, 0x44));
+    assert(registered(kept) && filled(kept, SAVED, 0x21));
+    back = (unsigned char *)(uintptr_t)p.game[0];   /* the game's pointer follows its own block */
+    assert(back != held && token_of(back) == token && filled(back, SAVED, 0x22));
+
+    /* The block that came back is the saved one: another load keeps it. */
+    memset(back, 0x55, SAVED);
+    regions = GuestRuntime_RegionCount();
+    load(image, size);
+    assert(GuestRuntime_RegionCount() == regions && (unsigned char *)(uintptr_t)p.game[0] == back);
+    assert(filled(back, SAVED, 0x22) && filled(held, length, 0x44));
+
+    /* The two states in turn: the static's block goes back to its token with
+     * the bytes it had there, the other gives it up, and no copies pile up. */
+    for (int turn = 0; second && turn < 6; turn++) {
+        memset(held, 0x66, length);
+        load(second, second_size);
+        assert((unsigned char *)(uintptr_t)p.game[0] == held && token_of(held) == token);
+        assert(filled(held, length, 0x44) && registered(back) && filled(back, SAVED, 0x22));
+        if (!turn) regions = GuestRuntime_RegionCount();
+        load(image, size);
+        assert((unsigned char *)(uintptr_t)p.game[0] == back && token_of(back) == token);
+        assert(filled(back, SAVED, 0x22) && token_of(held) != token && filled(held, length, 0x44));
+        assert(GuestRuntime_RegionCount() == regions);
+    }
+    free(second);
+
+    /* Its holder frees it as ever (twice freed, before: the sanitizers' case). */
+    drop(held);
+    drop(back);
+    drop(kept);
+    free(image);
+    stop(&p);
+}
+
 static int untouched(const uint32_t *picture)
 {
     for (size_t i = 0; i < PICTURE / sizeof(*picture); i++)
         if (picture[i] != 0x11111111u) return 0;
     return 1;
+}
+
+/* Another session's state, loaded again: the block it has is put back once,
+ * and one a static made since, at its token with its length, is not it. */
+static void other_process_again(void)
+{
+    enum { SAVED = 4096 };
+    Process p = {0};
+    unsigned char *saved, *held, *again;
+    uint32_t token;
+    uint8_t *image;
+    long size;
+
+    start(&p, 0, 0);
+    saved = block(SAVED, 0x22);
+    token = token_of(saved);
+    p.game[0] = (uintptr_t)saved;
+    image = save(&p, &size);
+    GuestRuntime_Reset();
+    memset(&p, 0, sizeof(p));
+    start(&p, 0, 0);
+    load(image, size);
+    again = (unsigned char *)(uintptr_t)p.game[0];
+    assert(token_of(again) == token && filled(again, SAVED, 0x22));
+    drop(again);
+    held = block(SAVED, 0x44);
+    assert(token_of(held) == token);
+    load(image, size);
+    assert(registered(held) && token_of(held) != token && filled(held, SAVED, 0x44));
+    assert(filled((unsigned char *)(uintptr_t)p.game[0], SAVED, 0x22));
+    drop(held);
+    free(image);
+    stop(&p);
+}
+
+/* A state with both another session's block at a token and this session's own
+ * one elsewhere, loaded while the own one is at that token: each has its own
+ * block, never the same one for both (the load would abort). */
+static void one_block_each(void)
+{
+    enum { SAVED = 4096 };
+    Process p = {0};
+    unsigned char *at, *held;
+    uint32_t token;
+    uint8_t *theirs, *other, *home, *both;
+    long theirs_size, other_size, home_size, both_size;
+
+    start(&p, 0, 0);
+    at = block(SAVED, 0x22);
+    token = token_of(at);
+    p.game[0] = (uintptr_t)at;
+    theirs = save(&p, &theirs_size);
+    GuestRuntime_Reset();
+    memset(&p, 0, sizeof(p));
+
+    start(&p, 0, 0);
+    at = block(SAVED, 0x33);
+    assert(token_of(at) == token);
+    p.game[0] = (uintptr_t)at;
+    other = save(&p, &other_size);
+    drop(p.later);
+    drop(at);
+    held = block(SAVED, 0x44);         /* before the first load, as a session's first blocks */
+    assert(token_of(held) == token);
+    p.game[0] = (uintptr_t)held;
+    home = save(&p, &home_size);       /* `held` at the token */
+    load(other, other_size);           /* it is moved */
+    drop((void *)(uintptr_t)p.game[0]);
+    load(theirs, theirs_size);         /* the other session's block is at the token */
+    assert(token_of((void *)(uintptr_t)p.game[0]) == token && token_of(held) != token);
+    both = save(&p, &both_size);
+    at = (unsigned char *)(uintptr_t)p.game[0];
+    load(home, home_size);             /* `held` goes back to it */
+    assert(token_of(held) == token && registered(at));
+    drop(at);
+    load(both, both_size);
+    at = (unsigned char *)(uintptr_t)p.game[0];
+    assert(at != held && token_of(at) == token && filled(at, SAVED, 0x22));
+    assert(registered(held) && token_of(held) != token && filled(held, SAVED, 0x44));
+    free(theirs);
+    free(other);
+    free(home);
+    free(both);
+    stop(&p);
 }
 
 int main(void)
@@ -146,14 +332,15 @@ int main(void)
     image = save(&recording, &size);
     stop(&recording);
 
-    /* Before: the hold on the guest heap. Every later token moved: the saved
-     * blocks meet the play's hold and its mod's block, and the load frees
-     * both while settings.c and mods[] still point at them. The host block
-     * is not touched. */
+    /* Before #573: the hold on the guest heap. Every later token moved: the
+     * saved blocks meet the play's hold and its mod's block, which settings.c
+     * and mods[] still point at. Both are whole at other tokens, without the
+     * recording's values. The host block is not touched. */
     start(&play, 1, 1);
     options = play.options;
     load(image, size);
-    assert(!registered(options) && !registered(play.hold));
+    assert(registered(options) && options[0] == 0);
+    assert(registered(play.hold) && filled(play.hold, HOLD, 0x5e));
     assert(untouched(play.picture));
     stop(&play);
 
@@ -170,6 +357,12 @@ int main(void)
     stop(&play);
 
     free(image);
-    puts("Host heap: a start state from another process frees no block a static holds once the hold is off the guest heap");
+
+    same_process(4096);   /* the saved block's own length: not taken for it */
+    same_process(1000);   /* another */
+    same_process(9000);   /* over the next saved block too */
+    other_process_again();
+    one_block_each();
+    puts("Host heap: a load frees no block a static holds, from another process or from this one");
     return 0;
 }
