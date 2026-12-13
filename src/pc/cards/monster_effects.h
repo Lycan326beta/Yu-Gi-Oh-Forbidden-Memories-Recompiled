@@ -35,8 +35,15 @@ enum {
     MONSTER_DO_CHANGE_FIELD, /* make the selected declared field active */
     MONSTER_DO_BATTLE_IMMUNITY, /* cannot be destroyed by battle (API 34) */
     MONSTER_DO_PIERCING,     /* inflicts piercing battle damage when attacking defense monsters (API 34) */
+    MONSTER_DO_DESTROY_BOTH, /* a battle it fights in destroys both monsters, immune or not (API 34) */
+    MONSTER_DO_DESTROY_BOTH_EXCEPT_IMMUNE, /* the same, but for one with battle immunity (API 34) */
+    MONSTER_DO_MULTIPLE_ATTACKS, /* attacks `amount` times a turn (API 34) */
     MONSTER_DO_COUNT
 };
+#define MONSTER_ATTACKS_MAX 5    /* of MONSTER_DO_MULTIPLE_ATTACKS */
+/* The actions that say how a face-up monster fights; they are the card's own ("self") and nothing plays them. */
+#define MONSTER_DO_IS_FIGHTING(action) \
+    ((action) >= MONSTER_DO_BATTLE_IMMUNITY && (action) <= MONSTER_DO_MULTIPLE_ATTACKS)
 enum {
     MONSTER_TARGET_SELF,     /* the card itself */
     MONSTER_TARGET_OWN,      /* its owner's monsters, itself too */

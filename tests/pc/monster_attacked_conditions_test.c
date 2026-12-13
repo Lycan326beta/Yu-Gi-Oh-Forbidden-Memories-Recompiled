@@ -60,6 +60,7 @@ int Fields_Declared(int field) { return field >= 1 && field <= 6; }
 int Fields_Carrier(int field) { return field; }
 void Fields_Activate(int field) { (void)field; }
 int Fields_Active(void) { return -1; }
+void Duel_ApplyCardObjectFlags(DisplayObject *object) { (void)object; }
 
 void SD_SEPlayFull(u32 sound) { (void)sound; }
 void DuelEffect_StartRetailCardEffect(int card, int param)
@@ -1984,8 +1985,62 @@ static void test_conditions_during_battle_deactivated_records(void)
     puts("test_conditions_during_battle_deactivated_records: PASSED");
 }
 
+/* destroy_both, its sparing form and multiple_attacks, through MonsterEffects_Battle and MonsterEffects_Update. */
+static void test_fighting_effects(void)
+{
+    DisplayObject att_obj, def_obj;
+    MonsterEffect both = {0}, spare = {0}, twice = {0}, wall = {0};
+    both.when = spare.when = twice.when = wall.when = MONSTER_WHEN_FACE_UP;
+    both.action = MONSTER_DO_DESTROY_BOTH;
+    spare.action = MONSTER_DO_DESTROY_BOTH_EXCEPT_IMMUNE;
+    twice.action = MONSTER_DO_MULTIPLE_ATTACKS; twice.amount = 2;
+    wall.action = MONSTER_DO_BATTLE_IMMUNITY;
+
+    for (int round = 0; round < 3; round++) {
+        /* 0: no effect; 1: destroy_both; 2: the sparing one. Every monster has the effects: both fighters have. */
+        reset_test_duel();
+        memset(&att_obj, 0, sizeof(att_obj)); memset(&def_obj, 0, sizeof(def_obj));
+        att_obj.kind_index.card_record_index = 5; def_obj.kind_index.card_record_index = 20;
+        gDisplayObject_apWorkSlots.slots[0] = &att_obj; gDisplayObject_apWorkSlots.slots[1] = &def_obj;
+        memset(s_test_effects_ex, 0, sizeof(s_test_effects_ex));
+        s_test_effects[0] = round == 2 ? spare : both;
+        s_test_effects[1] = wall;
+        s_test_effect_count = round == 0 ? 0 : round == 1 ? 2 : 1;
+        gMonsterEffects.ready = 1;
+        for (int r = 5; r <= 20; r += 15) {
+            gDuel_aCardRecords[r].card_id = 100 + r;
+            gDuel_aCardRecords[r].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
+            gMonsterEffects.card[r] = (short)(100 + r);
+            gMonsterEffects.face_up[r] = 1;
+        }
+        gDuel_wSceneStateFlags = 9;
+        MonsterEffects_Battle();
+        gDuel_abBattleOutcome[0] = 0; gDuel_abBattleOutcome[1] = 1;
+        gDuel_bSceneSubStep = 2; MonsterEffects_Update();
+        assert(gDuel_abBattleOutcome[0] == 0);      /* not before the result is in */
+        gDuel_bSceneSubStep = 6; MonsterEffects_Update();
+        assert(gDuel_abBattleOutcome[0] == (round ? -1 : 0) && gDuel_abBattleOutcome[1] == (round ? -1 : 1));
+        /* The 3D battle's removals, once. */
+        gDuel_bBattleRemovalSlot0 = 20; gDuel_bBattleRemovalSlot1 = -1;
+        gDuel_wSceneStateFlags = 11; MonsterEffects_Update();
+        if (round == 1) {   /* immune fighters, and they stay doomed at the next look too */
+            MonsterEffects_Update();
+            assert(gDuel_bBattleRemovalSlot0 + gDuel_bBattleRemovalSlot1 == 25);
+        }
+        if (round == 2) assert(gDuel_bBattleRemovalSlot0 == 20 && gDuel_bBattleRemovalSlot1 == 5);
+        if (round == 0) assert(gDuel_bBattleRemovalSlot0 == 20 && gDuel_bBattleRemovalSlot1 == -1);
+        gDuel_bBattleRemovalSlot0 = gDuel_bBattleRemovalSlot1 = -1;
+        MonsterEffects_Update();
+        assert(gDuel_bBattleRemovalSlot0 == -1 && gDuel_bBattleRemovalSlot1 == -1);
+    }
+    gDisplayObject_apWorkSlots.slots[0] = gDisplayObject_apWorkSlots.slots[1] = NULL;
+    (void)twice;
+    puts("test_fighting_effects: PASSED");
+}
+
 int main(void)
 {
+    test_fighting_effects();
     test_attacker_vs_defender();
     test_first_second_third_attacked_sequence();
     test_fewer_and_more_monsters_condition();

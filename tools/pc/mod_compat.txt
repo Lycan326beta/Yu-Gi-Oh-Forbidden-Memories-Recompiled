@@ -127,13 +127,13 @@ accept v0.3.0 record ControlCommand grew by symbol and offset at its end
 # "battle_immunity" and "piercing"). A v0.3.0 mod reads entries 0-4 (its own
 # MONSTER_DO_COUNT) at the same places with the same names, and never writes
 # the const table.
-accept v0.3.0 variable MonsterEffect_DoNames grew from 5 to 8 to add change_field, battle_immunity and piercing at its end
+accept v0.3.0 variable MonsterEffect_DoNames grew from 5 to 11 to add change_field, battle_immunity, piercing, destroy_both, destroy_both_non_battle_immune and multiple_attacks at its end
 
 # API 19 (Monster effects system): MonsterEffectsState grew at its end to
 # track attack counts and piercing damage. It is a single engine global
 # (gMonsterEffects) never allocated by mods; all earlier fields keep their
 # offsets and types.
-accept v0.3.0 record MonsterEffectsState grew by attack counts and piercing damage at its end
+accept v0.3.0 record MonsterEffectsState grew by attack counts, piercing damage and the attacks of a turn at its end
 
 # PR #398 (battle models a mod adds): AnimatedBattleModelProperties's
 # model_id is u16 where it was s16, as a mod's model is 0x8000 and up

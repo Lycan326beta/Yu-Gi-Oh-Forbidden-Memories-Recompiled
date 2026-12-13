@@ -101,6 +101,10 @@ static void initialize(u8 *script)
     ((void (*)(u8 *))original_init)(script);
     if (active()) clear_tails();
 }
+static int doom(int action)
+{
+    return action == MONSTER_DO_DESTROY_BOTH ? HM_DOOM : action ? HM_DOOM_SPARE : 0;
+}
 static HmCard card_info(int id)
 {
     HmCard c = {0};
@@ -123,6 +127,7 @@ static HmCard card_info(int id)
     if (c.type < CARD_TYPE_MAGIC) {
         if (MonsterEffects_BattleImmunity(-1, -id) < 0) c.flags |= HM_IMMUNE;
         if (MonsterEffects_HasPiercingDamage(-id, -1)) c.flags |= HM_PIERCE;
+        c.flags |= doom(MonsterEffects_DestroysBoth(-id));
     }
     return c;
 }
@@ -150,7 +155,7 @@ static HmCard snapshot(int index, int effective, int secret)
         return c;
     }
     c = card_info(a.card_id);
-    c.flags = (c.flags & (HM_IMMUNE | HM_PIERCE)) | (a.flags & (HM_USED | HM_DOWN | HM_DEFENSE));
+    c.flags = (c.flags & (HM_IMMUNE | HM_PIERCE | HM_DOOM | HM_DOOM_SPARE)) | (a.flags & (HM_USED | HM_DOWN | HM_DEFENSE));
     if (effective) { c.attack = a.attack; c.defense = a.defense; }
     c.star = a.guardian_star;
     return c;
@@ -211,6 +216,7 @@ static HmBoard board(const HmOptions *o)
                 b.own_shield_reset[i] = card_shield_reset(b.own[i].id);
             }
             if (MonsterEffects_HasPiercingDamage(own_rec, -1)) b.own[i].flags |= HM_PIERCE;
+            b.own[i].flags |= doom(MonsterEffects_DestroysBoth(own_rec));
         }
         if (b.enemy[i].id > 0) {
             int imm = MonsterEffects_BattleImmunity(-1, enemy_rec);
@@ -220,6 +226,7 @@ static HmBoard board(const HmOptions *o)
                 b.enemy_shield_reset[i] = card_shield_reset(b.enemy[i].id);
             }
             if (MonsterEffects_HasPiercingDamage(enemy_rec, -1)) b.enemy[i].flags |= HM_PIERCE;
+            b.enemy[i].flags |= doom(MonsterEffects_DestroysBoth(enemy_rec));
         }
         for (j = 0; j < 5; j++) {
             int e_rec = (side ^ 1) * 15 + 5 + j;

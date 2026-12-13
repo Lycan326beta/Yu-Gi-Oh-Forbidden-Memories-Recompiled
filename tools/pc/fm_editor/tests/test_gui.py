@@ -2613,7 +2613,7 @@ class MonsterEffectsGuiTest(GuiCase):
         # Combat offers no magic; face up only boosts.
         self.assertNotIn("Magic card effect", dialog.do_box.cget("values"))
         dialog.vars["when"].set("While face up")
-        self.assertEqual(list(dialog.do_box.cget("values")), ["Boost ATK/DEF", "Cannot be destroyed by battle", "Piercing damage"])
+        self.assertEqual(list(dialog.do_box.cget("values")), ["Boost ATK/DEF", "Cannot be destroyed by battle", "Piercing damage", "Its battles destroy both monsters", "Its battles destroy both, unless immune", "Attacks several times a turn"])
         self.assertNotIn("The monster it battles", dialog.target_box.cget("values"))
         dialog.vars["type"].set("Dragon")
         dialog.ok()

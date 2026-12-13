@@ -19,7 +19,9 @@ extern unsigned char gDuelEffect_abGroupByEffectId[];
 const char *const MonsterEffect_WhenNames[MONSTER_WHEN_COUNT] = {"summon", "flip", "draw", "combat", "destroyed",
                                                                  "destroy_opponent", "face_up"};
 const char *const MonsterEffect_DoNames[MONSTER_DO_COUNT] = {"magic", "boost", "heal", "damage", "destroy",
-                                                             "change_field", "battle_immunity", "piercing"};
+                                                             "change_field", "battle_immunity", "piercing",
+                                                             "destroy_both", "destroy_both_non_battle_immune",
+                                                             "multiple_attacks"};
 const char *const MonsterEffect_TargetNames[MONSTER_TARGET_COUNT] = {"self", "own", "others", "opponent", "all",
                                                                      "battle"};
 const char *const MonsterEffect_EachNames[MONSTER_EACH_COUNT] = {"", "own", "opponent", "all"};
@@ -80,10 +82,9 @@ int MonsterEffect_Allowed(int when, int action, int target)
         return when != MONSTER_WHEN_FACE_UP && when != MONSTER_WHEN_COMBAT;
     if (when == MONSTER_WHEN_FACE_UP) {
         return (action == MONSTER_DO_BOOST && target != MONSTER_TARGET_BATTLE) ||
-               (action == MONSTER_DO_BATTLE_IMMUNITY && target == MONSTER_TARGET_SELF) ||
-               (action == MONSTER_DO_PIERCING && target == MONSTER_TARGET_SELF);
+               (MONSTER_DO_IS_FIGHTING(action) && target == MONSTER_TARGET_SELF);
     }
-    if (action == MONSTER_DO_BATTLE_IMMUNITY || action == MONSTER_DO_PIERCING) return 0;
+    if (MONSTER_DO_IS_FIGHTING(action)) return 0;
     if (when == MONSTER_WHEN_COMBAT)
         return action == MONSTER_DO_HEAL || action == MONSTER_DO_DAMAGE ||
                (action == MONSTER_DO_BOOST && (target == MONSTER_TARGET_SELF || target == MONSTER_TARGET_BATTLE));
@@ -102,7 +103,7 @@ int MonsterEffect_EachAllowed(int action)
 
 int MonsterEffect_DefaultTarget(int when, int action)
 {
-    if (action == MONSTER_DO_BATTLE_IMMUNITY || action == MONSTER_DO_PIERCING) return MONSTER_TARGET_SELF;
+    if (MONSTER_DO_IS_FIGHTING(action)) return MONSTER_TARGET_SELF;
     if (action == MONSTER_DO_DESTROY) return when == MONSTER_WHEN_FLIP ? MONSTER_TARGET_BATTLE : MONSTER_TARGET_OPPONENT;
     return when == MONSTER_WHEN_DESTROYED ? MONSTER_TARGET_OWN : MONSTER_TARGET_SELF;
 }
@@ -683,6 +684,18 @@ static int read_one(const char *mod, int index, int n, const JsonValue *entry, M
         if (!filter(mod, index, n, "", entry, &out->type, &out->attribute)) return 0;
         break;
     }
+    case MONSTER_DO_DESTROY_BOTH:
+    case MONSTER_DO_DESTROY_BOTH_EXCEPT_IMMUNE:
+        break;
+    case MONSTER_DO_MULTIPLE_ATTACKS:
+        v = (int)Json_Number(Json_Member(entry, "amount"), 0);
+        if (v < 2 || v > MONSTER_ATTACKS_MAX) {
+            Mods_Note(mod, "cards[%d]: monster_effects[%d]: \"amount\" of multiple_attacks is 2 to %d", index, n,
+                      MONSTER_ATTACKS_MAX);
+            return 0;
+        }
+        out->amount = (short)v;
+        break;
     case MONSTER_DO_BATTLE_IMMUNITY:
     case MONSTER_DO_PIERCING: {
         const JsonValue *mod_val = Json_Member(entry, "modifier");

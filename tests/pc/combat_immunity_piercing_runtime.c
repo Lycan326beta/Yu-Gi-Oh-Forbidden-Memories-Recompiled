@@ -159,6 +159,7 @@ int Fields_Declared(int field) { return field >= 1 && field <= 6; }
 int Fields_Carrier(int field) { return field; }
 void Fields_Activate(int field) { (void)field; }
 int Fields_Active(void) { return -1; }
+void Duel_ApplyCardObjectFlags(DisplayObject *object) { (void)object; }
 void SD_SEPlayFull(u32 sound) { (void)sound; }
 void DuelEffect_StartRetailCardEffect(int card, int param) { (void)card; (void)param; }
 

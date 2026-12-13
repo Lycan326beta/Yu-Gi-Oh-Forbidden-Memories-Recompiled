@@ -44,6 +44,7 @@ int MonsterEffects_BattleImmunity(int attacker_record, int defender_record)
         return immune_return;
     return 0;
 }
+int MonsterEffects_DestroysBoth(int record) { (void)record; return 0; }
 int MonsterEffects_HasPiercingDamage(int attacker_record, int defender_record)
 {
     if (attacker_record == 5 || defender_record == 5) immunity_queries++;

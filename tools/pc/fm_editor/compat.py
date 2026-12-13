@@ -304,6 +304,8 @@ def features(manifest: dict, project=None) -> list:
                 add(34, "a monster effect's \"battle_immunity\"")
             if effect.get("do") == "piercing":
                 add(34, "a monster effect's \"piercing\"")
+            if effect.get("do") in ("destroy_both", "destroy_both_non_battle_immune", "multiple_attacks"):
+                add(34, "a monster effect's \"%s\"" % effect["do"])
             if "conditions" in effect:
                 add(34, "a monster effect's \"conditions\"")
     return out
