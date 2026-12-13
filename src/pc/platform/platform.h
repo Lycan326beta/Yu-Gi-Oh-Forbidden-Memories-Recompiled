@@ -337,6 +337,16 @@ void Platform_LimitVBlanks(int count);
  * on Windows sleeps between services and wakes in time for it. */
 void Platform_SetTickDue(uint64_t real_us);
 unsigned Platform_VBlankCount(void);
+/* Holds the clock while a mod is told of a loaded state (state.c): what it reads from the disc then, with the game's
+ * own loader, polls the clock, and each VBlank that took would be one the saved game never had. Held, no time passes, no
+ * tick runs and no VBlank comes; released, the counters are as they were. Code that waits for a VBlank ends the hold:
+ * it gets one, as it did before there was a hold. One at a time, on the game's thread. */
+typedef struct {
+    unsigned vblank, virtual_remainder;
+    uint64_t virtual_now, next_vblank;
+} PlatformClock;
+void Platform_ClockHold(PlatformClock *saved);
+void Platform_ClockRelease(const PlatformClock *saved);
 void Platform_SetClockRate(int percent);
 int Platform_ClockRate(void);
 /* A replay's seek runs to its target (recorder.c, Recorder_Seek): on, the audio device is given none of the frames

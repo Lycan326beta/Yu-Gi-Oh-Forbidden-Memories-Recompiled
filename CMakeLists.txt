@@ -1813,6 +1813,12 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" tests/pc/replay_remote_test.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         set_tests_properties(pc_replay_remote PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
+        # A state loaded with 3D Monsters and Hand Camera on goes on as the game that saved it, VBlank by VBlank
+        # (notes/replays.md, "Jumping in a replay", D5). Needs the game and MEMORIES_DISC.
+        add_test(NAME pc_mod_jumps
+            COMMAND "${Python3_EXECUTABLE}" tests/pc/mod_jumps_test.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(pc_mod_jumps PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200)
         # A control client is answered while the game is paused: info, step 0, peek
         # and quit; the rest waits (notes/agent-control.md). Needs the game and
         # MEMORIES_DISC; skipped without them, as on CI.

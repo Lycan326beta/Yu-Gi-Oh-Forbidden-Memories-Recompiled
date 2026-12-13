@@ -182,6 +182,16 @@ static void deliver_vblank(void)
 static int cooperative;
 /* VBlanks the clock may still deliver, -1 for no limit (Platform_LimitVBlanks). */
 static volatile int vblank_budget = -1;
+/* Platform_ClockHold */
+static int clock_held;
+static unsigned held_polls;
+
+/* A poll found the clock held. A code that polls on and on waits for time to pass: it gets it back. */
+static int poll_held(void)
+{
+    if (clock_held && ++held_polls > 1u << 20) clock_held = 0;
+    return clock_held;
+}
 /* When the tick handler's next timed work is due, in real us (Platform_SetTickDue). */
 static volatile uint64_t tick_due;
 
@@ -189,6 +199,7 @@ static void advance(uint64_t real_now, uintptr_t eip)
 {
     uint64_t elapsed = real_prev ? real_now - real_prev : 0;
     real_prev = real_now;
+    if (clock_held) return;
     /* A longer gap is a stall (a breakpoint, a window being dragged), not
      * time the game should catch up. Serviced cooperatively, a heavy frame
      * can legitimately run past 100 ms between two services. */
@@ -901,6 +912,7 @@ static void serve_paused_poll(void)
 void Platform_PollTime(void)
 {
     sigset_t set, previous;
+    if (poll_held()) return;
     if (!virtual_clock()) {
         service();
         serve_paused_poll();
@@ -938,6 +950,7 @@ void Platform_PollTime(void)
  * console would have delivered them. */
 __attribute__((noinline)) static int service_clock(void)
 {
+    if (poll_held()) return 0;
     if (servicing) return 0; /* DrawSync from the game's own interrupt code */
     service();
     return 1;
@@ -969,9 +982,32 @@ void Platform_SetTickDue(uint64_t real_us)
     tick_due = real_us;
 }
 
+void Platform_ClockHold(PlatformClock *saved)
+{
+    if (!saved || clock_held) return;
+    saved->vblank = vblank_count;
+    saved->virtual_now = virtual_now;
+    saved->next_vblank = next_vblank;
+    saved->virtual_remainder = virtual_remainder;
+    held_polls = 0;
+    clock_held = 1;
+}
+
+void Platform_ClockRelease(const PlatformClock *saved)
+{
+    if (!saved || !clock_held) return;
+    clock_held = 0;
+    vblank_count = saved->vblank;
+    virtual_now = saved->virtual_now;
+    next_vblank = saved->next_vblank;
+    real_prev = 0; /* what the hold took is nobody's: measured from the next service */
+    virtual_remainder = saved->virtual_remainder;
+}
+
 __attribute__((noinline)) static void wait_vblank(unsigned count_at_entry)
 {
     struct timespec nap = {0, 500000};
+    clock_held = 0; /* it waits for a VBlank, which has to come */
     /* Spent, and still no VBlank since the caller's count: a wait nested in
      * VSync(0) after its VBlank, which the limit must not hold forever. */
     if (vblank_budget == 0 && vblank_count == count_at_entry) vblank_budget = -1;
