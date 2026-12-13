@@ -233,6 +233,12 @@ def check(path, guest_ir_wanted=True):
             readme = archive.read(next(name for name in names if name.endswith("/README.txt") and name.count("/") == 1))
             assert wide == (b"needs a 64-bit build of this mod" in readme), \
                 "the README's Mods section is not this archive's"
+            # Which of the two Windows archives to take, and what does not
+            # cross between them (package.py X64_INTRO); the 32-bit README
+            # is the release's own, unchanged.
+            assert wide == (b"Two Windows games" in readme and b"-windows-x64.zip" in readme
+                            and b"Save states (F5/F7)" in readme), "the README does not say which archive this is"
+            assert wide == (b"Extract into a new folder instead" in readme),                 "the README does not say what extracting one archive over the other leaves"
     else:
         with tarfile.open(path) as archive:
             members = archive.getmembers()

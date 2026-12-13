@@ -10,7 +10,9 @@ Linux, and under Wine off Windows. The same fixture files are used for both,
 which is the point: one object, both systems.
 
 ctest runs the Linux half (pc_object_loader); smoke.py --windows runs the
-Windows half."""
+Windows half, and smoke.py --windows-x64 the 64-bit one (the same test, with
+--target windows-x64), which needs no disc: the PC workflow's 64-bit Windows
+job runs it too."""
 import argparse, os, shutil, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -106,7 +108,7 @@ def main():
     parser.add_argument("--target", choices=("linux", "windows", "windows-x64", "both"), default="both")
     options = parser.parse_args()
     os.chdir(ROOT)
-    targets = ["linux", "windows"] if options.target == "both" else [options.target]
+    targets = ["linux", "windows", "windows-x64"] if options.target == "both" else [options.target]
     ok = all([run_test(target, fixtures("x86_64-windows" if target == "windows-x64" else "i386"))
               for target in targets])
     return 0 if ok else 1

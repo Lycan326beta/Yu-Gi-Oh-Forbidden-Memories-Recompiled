@@ -2,6 +2,12 @@
 """Regression for rejected native-mod callbacks, with one object on both OSes,
 and for the mods' overlay drawn again where it changed (mods_overlay_test.c).
 
+--target windows-x64 is the same test in a 64-bit Windows process, with the
+x86_64-windows objects the 64-bit Windows game loads (under Wine off
+Windows): an i386 object is refused by class with the reason the player sees,
+a code mod that has only the 32-bit object is off with its note, and a
+data-only mod works.
+
 --target android-arm64 runs only the function hooks test, built with the NDK
 for the arm64 game's layout, on the device adb has (ANDROID_SERIAL picks one):
 once patching the text in place, once with MEMORIES_TEST_ANON_TEXT=1, which
@@ -23,7 +29,7 @@ SOURCES = ["src/pc/compat/fs.c", "tests/pc/mods_lifecycle_test.c", "src/pc/platf
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=("linux", "windows", "both", "android-arm64"), default="linux")
+    parser.add_argument("--target", choices=("linux", "windows", "windows-x64", "both", "android-arm64"), default="linux")
     args = parser.parse_args()
     os.chdir(ROOT)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -31,39 +37,69 @@ def main():
         android_hooks()
         return
     os.environ["TMPDIR"] = str(OUT)
-    fixture = OUT / "rejected.o"
-    build_mod.compile_object(["tests/pc/mod_fixtures/rejected.c"], str(fixture), str(OUT / "obj"))
-    no_api = OUT / "no_api.o"
-    build_mod.compile_object(["tests/pc/mod_fixtures/no_api.c"], str(no_api), str(OUT / "obj-no-api"))
-    overlay = OUT / "overlay.o"
-    build_mod.compile_object(["tests/pc/mod_fixtures/overlay.c"], str(overlay), str(OUT / "obj-overlay"))
-    model_rows = OUT / "model_rows.o"   # a code mod's control-module rows (mod API 29)
-    build_mod.compile_object(["tests/pc/mod_fixtures/model_rows.c"], str(model_rows), str(OUT / "obj-model-rows"))
-    for target in ("linux", "windows") if args.target == "both" else (args.target,):
+    for target in ("linux", "windows", "windows-x64") if args.target == "both" else (args.target,):
+        mod_target = "x86_64-windows" if target == "windows-x64" else "i386"
+        suffix = "" if mod_target == "i386" else f"-{mod_target}"
+        fixture = OUT / f"rejected{suffix}.o"
+        build_mod.compile_object(["tests/pc/mod_fixtures/rejected.c"], str(fixture), str(OUT / f"obj{suffix}"), (),
+                                 mod_target)
+        no_api = OUT / f"no_api{suffix}.o"
+        build_mod.compile_object(["tests/pc/mod_fixtures/no_api.c"], str(no_api), str(OUT / f"obj-no-api{suffix}"), (),
+                                 mod_target)
+        overlay = OUT / f"overlay{suffix}.o"
+        build_mod.compile_object(["tests/pc/mod_fixtures/overlay.c"], str(overlay), str(OUT / f"obj-overlay{suffix}"), (),
+                                 mod_target)
+        model_rows = OUT / f"model_rows{suffix}.o"   # a code mod's control-module rows (mod API 29)
+        build_mod.compile_object(["tests/pc/mod_fixtures/model_rows.c"], str(model_rows),
+                                 str(OUT / f"obj-model-rows{suffix}"), (), mod_target)
         flags = ["-std=gnu11", "-Wall", "-Wextra", "-Isrc"]
         environment = dict(os.environ, TMPDIR=str(OUT))
         if target == "linux":
             program = OUT / "lifecycle"
-            # As the game is built (build_game32.py): without 64-bit readdir the
-            # scan of the mods folder fails with EOVERFLOW on a file system whose
-            # inode numbers need more than 32 bits (a mounted Windows drive in
-            # WSL, btrfs, XFS, NFS) and finds no mods at all.
-            compile_cmd = ["gcc", "-m32", "-msse2", "-mfpmath=sse", *flags, "-D_FILE_OFFSET_BITS=64", *SOURCES, "-lpng", "-lm",
-                           "-o", str(program)]
+            # As the game is built (build_game32.py): against Debian 11's sysroot
+            # (tools/pc/build_linux_sysroot.py, which fetches it), not this
+            # machine's libraries, and without 64-bit readdir: the scan of the
+            # mods folder fails with EOVERFLOW on a file system whose inode
+            # numbers need more than 32 bits (a mounted Windows drive in WSL,
+            # btrfs, XFS, NFS) and finds no mods at all.
+            import build_linux_sysroot
+            sysroot_compile, sysroot_link = build_linux_sysroot.flags()
+            compile_cmd = ["gcc", "-m32", "-msse2", "-mfpmath=sse", *sysroot_compile, *flags, "-D_FILE_OFFSET_BITS=64",
+                           *SOURCES, *sysroot_link, *build_linux_sysroot.startfiles(), "-lpng", "-lm",
+                           *build_linux_sysroot.endfiles(), "-o", str(program)]
             launch = [str(program)]
         else:
             build_win32_deps.use_toolchain()
-            program = OUT / "lifecycle.exe"
-            deps = build_win32_deps.OUT  # libpng: a mod's pictures (host->load_image)
-            compile_cmd = ["i686-w64-mingw32-clang", *flags, "-I" + os.path.join(deps, "include"), *SOURCES, "-static",
+            wide = target == "windows-x64"
+            # The 64-bit process is built and run as the 64-bit game is (its own
+            # object loader test, test_object_loader.py --target windows-x64).
+            program = OUT / ("lifecycle64.exe" if wide else "lifecycle.exe")
+            # libpng: a mod's pictures (host->load_image), of this process's width (configure
+            # moves OUT to tmp/pc/win64-deps for the 64-bit one), so read after it.
+            if wide:
+                build_win32_deps.configure("x86_64")
+            deps = build_win32_deps.OUT
+            # Below 4 GB, as the 64-bit game is linked (build_game32.py): a
+            # mod's 4-byte guest pointers must reach its code and data.
+            below_4gb = ["-Wl,--image-base=0x40000000", "-Wl,--disable-dynamicbase", "-Wl,--disable-high-entropy-va"]                 if wide else []
+            compile_cmd = ["x86_64-w64-mingw32-clang" if wide else "i686-w64-mingw32-clang", *flags,
+                           "-I" + os.path.join(deps, "include"), *SOURCES, "-static", *below_4gb,
                            "-L" + os.path.join(deps, "lib"), "-lpng", "-lzs", "-lshell32", "-lole32", "-lwinpthread", "-o",
                            str(program)]
             launch = [str(program)]
             if sys.platform != "win32":
                 launch = ["wine", str(program)]
                 environment.update(WINEPREFIX=str(ROOT / "tmp/pc/wine-prefix"), WINEDLLOVERRIDES="mscoree,mshtml=", WINEDEBUG="-all")
+        compile_cmd = [part if part != "-lpng" or target != "linux" else "-lpng16" for part in compile_cmd]
         subprocess.run(compile_cmd, check=True)
-        subprocess.run([*launch, str(fixture), str(no_api), str(model_rows)], env=environment, check=True, timeout=60)
+        # The 64-bit run gets the i386 object of the same fixture as a 5th
+        # argument: a code mod with only the 32-bit object.
+        plain = OUT / "rejected.o"
+        if wide:
+            build_mod.compile_object(["tests/pc/mod_fixtures/rejected.c"], str(plain), str(OUT / "obj"), (), "i386")
+        extra = [str(plain)] if wide else []
+        subprocess.run([*launch, str(fixture), str(no_api), str(model_rows), *extra], env=environment, check=True,
+                       timeout=60)
         print(f"mods lifecycle: {target} passed")
         # The overlay drawn again in part: the same program with the overlay
         # test in place of the lifecycle's.
@@ -79,8 +115,8 @@ def main():
         hooks_program = str(OUT / program.name.replace("lifecycle", "hooks"))
         hooks_cmd = [compile_cmd[0], *compile_cmd[1:compile_cmd.index(SOURCES[0])], "-O0",
                      "tests/pc/hooks_test.c", "src/pc/mods/hooks.c", "-o", hooks_program]
-        if target == "windows":
-            hooks_cmd.insert(-2, "-static")
+        if target != "linux":   # -static, and below 4 GB for the 64-bit one
+            hooks_cmd[-2:-2] = ["-static", *below_4gb]
         subprocess.run(hooks_cmd, check=True)
         subprocess.run([*launch[:-1], hooks_program], env=environment, check=True, timeout=60)
         if target == "linux":

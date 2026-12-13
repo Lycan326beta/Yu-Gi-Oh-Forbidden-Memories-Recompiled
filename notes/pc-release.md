@@ -1,9 +1,39 @@
 # PC release packaging
 
 The release is an unpack-and-run folder. Windows uses a GUI executable
-(no console window); Linux uses the SDL executable, built against the
-existing Debian 11 i386 sysroot. Both remain 32-bit builds. macOS ships a
-native Apple Silicon application bundle inside a ZIP.
+(no console window): two archives, the 32-bit game (`-windows.zip`) and
+the 64-bit one (`-windows-x64.zip`); Linux uses the SDL executable, built
+against the existing Debian 11 i386 sysroot. Linux remains a 32-bit build.
+macOS ships a native Apple Silicon application bundle inside a ZIP.
+
+The two Windows archives are separate games in separate folders
+(`yfm-redecomp-<version>/` and `yfm-redecomp-<version>-x64/`, package.py's
+`FOLDER`), and `test_package.py` holds each to its own top folder. Both
+executables are named `memories-pc.exe`, each with its own `SDL3.dll`:
+Windows refuses to start one with the other width's DLL (`0xc000007b`,
+"unable to start correctly"). They share one user folder, so settings,
+memory-card saves and mods are common to both; save states, replays that
+start from one, and code mods without an x86_64-windows object do not
+cross (README.txt's "Two Windows games", from package.py's `X64_INTRO`).
+The 64-bit archive carries each code mod's x86_64-windows object and an SDK
+whose targets include x86_64-windows; the 32-bit one is unchanged.
+
+The two archives' top folders differ (`yfm-redecomp-<version>` and
+`-x64`), so unpacking one over the other's location does not touch the
+other's folder: each game stays whole in its own. Copying one folder's
+files into the other's (Explorer's merge, or a manual copy) mixes them: of
+the files both have (`memories-pc.exe`, `SDL3.dll`, `memories-pc.pdb`,
+`README.txt`, `LICENSE`, `buildid`, `commit`, `game/README.txt`,
+`languages/`, the SDK's `exports.*.txt`), the copied one wins; the files
+only the other had stay, each under its own name: `symbols/<id>.txt` and
+`<id>.vars.txt` of the other build, and a code mod's objects, which differ
+by width (`<library>.o`, `<library>.x86_64-windows.o`), so they sit side
+by side, harmless. What fails is the width of the copy: one archive's
+`memories-pc.exe` with the other's `SDL3.dll` does not start
+(`0xc000007b`, "unable to start correctly"). Keep each game in its own
+folder: package.py's README says the same (`X64_INTRO`). Within one folder,
+the two games share their user folder's settings, memory-card saves and
+mods, and not their states (above).
 
 ```text
 yfm-redecomp-<version>/
@@ -115,9 +145,10 @@ dependencies. Linux selects GCC 14 because the game source build uses C
 in an ad-hoc signed `.app`, and checks the ZIP contents; it needs no signing
 secret and also runs on fork pull requests or manual dispatch.
 
-Standard runs upload the Windows ZIP and Linux tar.gz as Actions artifacts.
-The macOS ARM64 job uploads its ZIP and SHA-256 sidecar as an artifact on every
-run. Artifacts are retained for 14 days; downloading one requires a GitHub
+Standard runs upload the two Windows ZIPs, the Linux tar.gz and the FM
+Editor as Actions artifacts. The macOS ARM64 job uploads its ZIP and SHA-256
+sidecar as an artifact on every run. Artifacts are retained for 14 days;
+downloading one requires a GitHub
 sign-in and read access to the repository. A manual run offers `all` (the
 default) or `macos-arm64`; selecting the latter skips Windows, Linux and
 Android packaging, so a fork can make the Mac artifact without Android release
@@ -135,7 +166,18 @@ the packages. Each SDK carries the guest pass of its system
 llvm-mingw clang by the `sdk-guest-ir` job: `tools/pc/sdk_llvm.json` pins it,
 notes/pc-build.md "The SDK's guest pass"), and the `package` job builds a
 bundled code mod for Android from the packed SDK to prove it
-(`sdk-mod-ir-*` artifacts). Each SDK also carries the one-click mod build
+(`sdk-mod-ir-*` artifacts). The `package` job is a matrix of `linux`,
+`windows` and `windows-x64` (the 64-bit Windows archive): the two Windows
+entries run on `windows-2022`, each with its own dependency cache, and the
+64-bit one takes the Windows guest pass and builds `tmp/pc/win64-deps`.
+VirusTotal runs in both Windows entries, on each archive's own
+`memories-pc.exe` (the 64-bit one is another program under the same name);
+the FM Editor is made once, in the 32-bit Windows entry, and its archive
+goes with that entry's artifact. `sdk-exports-x64` builds the 64-bit game
+and runs its disc-less checks (`check_x64_casts.py`, `check_layouts.py
+--target x86_64-windows`, `test_object_loader.py --target windows-x64` and
+`test_mods_lifecycle.py --target windows-x64`), which the PC workflow runs
+too. Each SDK also carries the one-click mod build
 (`sdk/build-mod.bat`, `sdk/build-mod.sh`, `sdk/toolchain-pins.json`, from
 `tools/pc/sdk`; [modding.md](modding.md#one-click-build-a-mod-with-nothing-installed)),
 and the `sdk-one-click` job proves it on a clean machine: it unpacks the packed

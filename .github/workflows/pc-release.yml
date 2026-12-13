@@ -40,14 +40,20 @@ jobs:
             runner: ubuntu-24.04
           - system: windows
             runner: windows-2022
+          # The 64-bit Windows game, packed beside the 32-bit one: its archive
+          # is -windows-x64.zip (package.py's SUFFIX), its folder -x64, and
+          # its exe has the same name, so the two must never share a folder.
+          - system: windows-x64
+            runner: windows-2022
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       # Whether the repository has a VirusTotal key; the key itself is
       # handed only to the step that uses it.
       VT_ENABLED: ${{ secrets.VT_API_KEY != '' }}
-      # Whether the sdk-guest-ir job built this system's guest pass.
-      GUEST_IR_BUILT: ${{ needs.sdk-guest-ir.outputs[format('built-{0}', matrix.system)] }}
+      # Whether the sdk-guest-ir job built this system's guest pass: the
+      # 64-bit Windows game is a Windows program, as the 32-bit one is.
+      GUEST_IR_BUILT: ${{ needs.sdk-guest-ir.outputs[format('built-{0}', matrix.system == 'windows-x64' && 'windows' || matrix.system)] }}
     defaults:
       run:
         shell: bash
@@ -84,6 +90,27 @@ jobs:
             tmp/pc/llvm-mingw
             tmp/pc/win32-deps
           key: release-windows-${{ runner.os }}-${{ hashFiles('tools/pc/build_win32_deps.py', 'tools/pc/fetch_tools.py') }}
+      # The 64-bit game's libraries: the same downloads, built for x86_64 into
+      # tmp/pc/win64-deps (tools/pc/build_win32_deps.py --arch x86_64). The
+      # compiler is where fetch_tools puts it, tmp/pc/tools (as in the 64-bit
+      # export job below), not tmp/pc/llvm-mingw.
+      - name: Cache 64-bit Windows dependencies
+        if: matrix.system == 'windows-x64'
+        uses: actions/cache@v4
+        with:
+          path: |
+            tmp/pc/tools
+            tmp/pc/win64-deps
+          key: release-win64-${{ runner.os }}-${{ hashFiles('tools/pc/build_win32_deps.py', 'tools/pc/fetch_tools.py', 'tools/pc/dependency_archives.py') }}
+      # The 64-bit game's compiler, for package.py: on Windows it does not
+      # fetch one itself (package.py x64_toolchain_missing), so llvm-mingw is
+      # put first on PATH here, as the 64-bit export job below does. Fetched
+      # into tmp/pc/tools if a cold cache has it not.
+      - name: llvm-mingw on PATH
+        if: matrix.system == 'windows-x64'
+        run: >-
+          python -c "import os, sys; sys.path.insert(0, 'tools/pc'); import fetch_tools;
+          open(os.environ['GITHUB_PATH'], 'a').write(os.path.dirname(fetch_tools.ensure('llvm-mingw')) + '\n')"
       - name: Archive version
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -96,6 +123,13 @@ jobs:
           fi
       # Public runners never receive a game ROM. The regular PC workflow
       # runs the full adapter suite; this checks setup and the archives.
+      # Every SDK carries all three targets' export lists (package.py's
+      # SDK_TARGETS): each entry downloads its own game's and the others', from
+      # the jobs that built them (this one builds one target only).
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-exports-i386
+          path: tmp/sdk-exports/win32
       - uses: actions/download-artifact@v4
         with:
           name: sdk-exports-aarch64-translated
@@ -110,15 +144,18 @@ jobs:
       # the pass (--no-guest-ir) and tests them as such. Any other run
       # without it stops here: a release never ships an SDK that cannot
       # build the Android object.
+      # The 64-bit Windows game takes the Windows pass: sdk-guest-ir builds one per
+      # system it runs on (linux, windows), not per archive.
       - uses: actions/download-artifact@v4
         if: env.GUEST_IR_BUILT == 'true'
         with:
-          name: sdk-guest-ir-${{ matrix.system }}
+          name: sdk-guest-ir-${{ matrix.system == 'windows-x64' && 'windows' || matrix.system }}
           path: tmp/sdk-guest-ir
       - name: Guest pass for the SDK
         run: |
+          system="${{ matrix.system }}"; system="${system%-x64}"   # windows-x64 is a Windows program
           if [ "$GUEST_IR_BUILT" = true ]; then
-            echo "GUEST_IR_ARGS=--guest-ir tmp/sdk-guest-ir/memories-guest-ir${{ matrix.system == 'windows' && '.exe' || '' }}" >> "$GITHUB_ENV"
+            echo "GUEST_IR_ARGS=--guest-ir tmp/sdk-guest-ir/memories-guest-ir${{ matrix.system != 'linux' && '.exe' || '' }}" >> "$GITHUB_ENV"
           elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             echo "::notice title=SDK guest pass::not built in this pull request (it touches none of its inputs and master's LLVM cache is cold): the SDKs are packed without it"
             echo "GUEST_IR_ARGS=--no-guest-ir" >> "$GITHUB_ENV"
@@ -129,8 +166,8 @@ jobs:
       - name: Build and package
         run: >-
           python tools/pc/package.py "${{ matrix.system }}" --skip-smoke --version "$PACKAGE_VERSION"
-          --exports-from tmp/sdk-exports/android-arm64-v8a --exports-from tmp/sdk-exports/win64
-          $GUEST_IR_ARGS
+          --exports-from tmp/sdk-exports/win32 --exports-from tmp/sdk-exports/android-arm64-v8a
+          --exports-from tmp/sdk-exports/win64 $GUEST_IR_ARGS
       - name: Test archive structure
         run: python tools/pc/test_package.py --archives dist $([ "$GUEST_IR_ARGS" = --no-guest-ir ] && echo --no-guest-ir)
       # What a modder does with the SDK alone: unpack it and build a bundled
@@ -140,7 +177,7 @@ jobs:
       # through the game's own LLVM 21 pass, the android job).
       - name: Android code mod from the packed SDK
         if: env.GUEST_IR_BUILT == 'true'
-        run: python tools/pc/check_sdk_mod.py "dist/yfm-redecomp-$PACKAGE_VERSION-${{ matrix.system }}.${{ matrix.system == 'windows' && 'zip' || 'tar.gz' }}" --ir-out tmp/sdk-mod-ir
+        run: python tools/pc/check_sdk_mod.py "dist/yfm-redecomp-$PACKAGE_VERSION-${{ matrix.system }}.${{ startsWith(matrix.system, 'windows') && 'zip' || 'tar.gz' }}" --ir-out tmp/sdk-mod-ir
       - name: Upload the SDK pass's IR
         if: always() && env.GUEST_IR_BUILT == 'true'
         uses: actions/upload-artifact@v4
@@ -161,7 +198,7 @@ jobs:
       # PyInstaller loader compiled here rather than the prebuilt one that
       # malware shares: virus scanners flagged the one-file build.
       - name: FM Editor (Windows)
-        if: runner.os == 'Windows'
+        if: matrix.system == 'windows'
         env:
           PYINSTALLER_COMPILE_BOOTLOADER: "1"
         run: |
@@ -187,39 +224,54 @@ jobs:
       # Skipped without the VT_API_KEY secret (forks). Detections only warn;
       # the table goes to the job summary. McAfeeD's reputation verdict
       # (ti!<hash>) is on every new file, hence a threshold above 0.
+      # Run in each Windows job: the 64-bit game's memories-pc.exe (same file
+      # name as the 32-bit one) is a different program, and so is checked.
       - name: VirusTotal
-        if: runner.os == 'Windows' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && env.VT_ENABLED == 'true'
+        if: startsWith(matrix.system, 'windows') && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && env.VT_ENABLED == 'true'
         continue-on-error: true
         timeout-minutes: 45
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
           VT_MAX_DETECTIONS: "2"
+          SYSTEM: ${{ matrix.system }}
         run: |
           python - <<'EOF'
           import os, zipfile
           version = os.environ["PACKAGE_VERSION"]
+          system = os.environ["SYSTEM"]
           target = os.path.join(os.environ["RUNNER_TEMP"], "vt")
           os.makedirs(target, exist_ok=True)
           # The guest pass is in the SDK (sdk/tools/): a program of the archive as much as the game.
           # So is the one-click launcher, a script that downloads a compiler: the kind of file
-          # scanners look at hardest, and it is public anyway.
-          for archive, name in ((f"dist/yfm-redecomp-{version}-windows.zip", "/memories-pc.exe"),
-                                (f"dist/yfm-redecomp-{version}-windows.zip", "/memories-guest-ir.exe"),
-                                (f"dist/yfm-redecomp-{version}-windows.zip", "/build-mod.bat"),
-                                (f"dist/fm-editor-{version}-windows.zip", "/fm-editor.exe")):
+          # scanners look at hardest, and it is public anyway. The FM Editor only in the
+          # job that builds it (the 32-bit Windows one), and the game's exe under its own
+          # archive's name, since both Windows archives hold a memories-pc.exe.
+          wanted = [(f"dist/yfm-redecomp-{version}-{system}.zip", f"/memories-pc.exe", f"memories-pc-{system}.exe"),
+                    (f"dist/yfm-redecomp-{version}-{system}.zip", "/memories-guest-ir.exe", None),
+                    (f"dist/yfm-redecomp-{version}-{system}.zip", "/build-mod.bat", None)]
+          if system == "windows":
+              wanted.append((f"dist/fm-editor-{version}-windows.zip", "/fm-editor.exe", None))
+          for archive, name, shipped in wanted:
               with zipfile.ZipFile(archive) as package:
                   member = next(entry for entry in package.namelist() if entry.endswith(name))
-                  with open(os.path.join(target, name[1:]), "wb") as handle:
+                  with open(os.path.join(target, shipped or name[1:]), "wb") as handle:
                       handle.write(package.read(member))
           EOF
           status=0
           # --timeout 600: four new files' analyses still leave the step's
-          # 45 minutes room to write the summary.
+          # 45 minutes room to write the summary. The arguments as an array, so
+          # each stays one word (the runner's paths have spaces in them).
+          labels=(--label memories-pc.exe --label memories-guest-ir.exe --label build-mod.bat)
+          files=("$RUNNER_TEMP/vt/memories-pc-$SYSTEM.exe" "$RUNNER_TEMP/vt/memories-guest-ir.exe"
+                 "$RUNNER_TEMP/vt/build-mod.bat")
+          if [ "$SYSTEM" = windows ]; then   # the FM Editor is built in that job only
+            labels+=(--label fm-editor.exe)
+            files+=("$RUNNER_TEMP/vt/fm-editor.exe")
+          fi
           python tools/pc/vt_check.py --max "$VT_MAX_DETECTIONS" --timeout 600 \
-            --markdown "$RUNNER_TEMP/vt.md" --label memories-pc.exe --label memories-guest-ir.exe --label build-mod.bat --label fm-editor.exe \
-            "$RUNNER_TEMP/vt/memories-pc.exe" "$RUNNER_TEMP/vt/memories-guest-ir.exe" "$RUNNER_TEMP/vt/build-mod.bat" "$RUNNER_TEMP/vt/fm-editor.exe" || status=$?
+            --markdown "$RUNNER_TEMP/vt.md" "${labels[@]}" "${files[@]}" || status=$?
           {
-            echo "### VirusTotal ($PACKAGE_VERSION)"
+            echo "### VirusTotal ($PACKAGE_VERSION, $SYSTEM)"
             echo
             if [ -f "$RUNNER_TEMP/vt.md" ]; then cat "$RUNNER_TEMP/vt.md"; else echo "The check did not finish (exit $status); see the step log."; fi
           } >> "$GITHUB_STEP_SUMMARY"
@@ -251,7 +303,7 @@ jobs:
           EOF
             chown -R "$HOST_UID:$HOST_GID" tmp/fm-editor dist'
       - name: Test shipped FM Editor (Windows)
-        if: runner.os == 'Windows'
+        if: matrix.system == 'windows'
         run: python tools/pc/test_editor_package.py "dist/fm-editor-$PACKAGE_VERSION-windows.zip" --version "$PACKAGE_VERSION"
       - name: Test shipped FM Editor (Linux)
         if: runner.os == 'Linux'
@@ -266,9 +318,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: yfm-redecomp-${{ matrix.system }}
+          # This job's game archive (the two Windows ones have distinct names,
+          # -windows.zip and -windows-x64.zip) and whatever FM Editor archive
+          # it made: the Windows editor in the 32-bit Windows job only, the
+          # Linux one in the Linux job (none in the 64-bit one).
           path: |
-            dist/*.zip
-            dist/*.tar.gz
+            dist/yfm-redecomp-*-${{ matrix.system }}.${{ startsWith(matrix.system, 'windows') && 'zip' || 'tar.gz' }}
+            dist/fm-editor-*
           if-no-files-found: error
           retention-days: 14
 
@@ -333,8 +389,11 @@ jobs:
         if: steps.scope.outputs.touched == 'true'
         run: |
           mkdir tmp/clean
+          # The 32-bit Windows archive, by the one name pattern that cannot
+          # match the 64-bit one (-windows-x64.zip, in the other job's
+          # artifact): *-windows.zip ends there.
           if [ "${{ matrix.system }}" = windows ]; then
-            python -c "import glob, zipfile; zipfile.ZipFile(glob.glob('tmp/archives/yfm-redecomp-*-windows.zip')[0]).extractall('tmp/clean')"
+            python -c "import glob, sys, zipfile; found = glob.glob('tmp/archives/yfm-redecomp-*-windows.zip'); assert len(found) == 1, found; zipfile.ZipFile(found[0]).extractall('tmp/clean')"
           else
             tar -xzf tmp/archives/yfm-redecomp-*-linux.tar.gz -C tmp/clean
           fi
@@ -526,7 +585,13 @@ jobs:
         run: echo "built-${{ matrix.system }}=true" >> "$GITHUB_OUTPUT"
 
   # The 64-bit Windows game's export list for the SDKs (not a package of its
-  # own): sdk/exports.x86_64-windows.txt and the tree it was built from.
+  # own): sdk/exports.x86_64-windows.txt and the tree it was built from. With
+  # the game built, the checks of it that need no disc run here too (below).
+  # It also builds the 32-bit Windows game (no disc, no test) for its export
+  # list, sdk-exports-i386: the windows-x64 package entry builds the 64-bit
+  # game only, and every SDK carries all three targets' lists (package.py's
+  # SDK_TARGETS). A separate job would be a second cold Windows build of the
+  # same tree; this one has the toolchain cached, and its runner is one.
   sdk-exports-x64:
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-arm64'
     runs-on: windows-2022
@@ -546,6 +611,14 @@ jobs:
             tmp/pc/tools
             tmp/pc/win64-deps
           key: release-win64-${{ runner.os }}-${{ hashFiles('tools/pc/build_win32_deps.py', 'tools/pc/fetch_tools.py', 'tools/pc/dependency_archives.py') }}
+      # The llvm-mingw the checks after the build compile with
+      # (check_x64_casts.py, check_layouts.py, the loader and lifecycle tests):
+      # it is in the cache above, as the build fetches it into tmp/pc/tools.
+      # Fetched here if a cold cache has it not, and put first on PATH.
+      - name: llvm-mingw on PATH
+        run: >-
+          python -c "import os, sys; sys.path.insert(0, 'tools/pc'); import fetch_tools;
+          open(os.environ['GITHUB_PATH'], 'a').write(os.path.dirname(fetch_tools.ensure('llvm-mingw')) + '\n')"
       - name: Archive version
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -559,6 +632,22 @@ jobs:
       # As package.py windows-x64 builds it, without the archive.
       - name: Build the 64-bit Windows game
         run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build_game32.py --target windows-x64 --backend sdl --release --build tmp/pc/win64
+        # Every check of the 64-bit game that needs no disc, on the build just
+        # made: the casts it gets wrong (check_x64_casts.py), the structures a
+        # 64-bit mod shares with it (check_layouts.py), and the two mod loader
+        # tests in a 64-bit process. smoke.py --windows-x64 runs them too, with
+        # the game's own smoke test, which a runner without a disc cannot.
+      - name: The 64-bit build's checks
+        run: |
+          python tools/pc/check_x64_casts.py
+          python tools/pc/check_layouts.py --target x86_64-windows
+          python tools/pc/test_object_loader.py --target windows-x64
+          python tools/pc/test_mods_lifecycle.py --target windows-x64
+      # The 32-bit Windows game's export list for the SDKs, from the same
+      # toolchain: built only, then uploaded with its source stamp (package.py
+      # takes a list only from a build of its own tree).
+      - name: Build the 32-bit Windows game for its export list
+        run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build_game32.py --target windows --backend sdl --release --build tmp/pc/win32
       - name: Upload the x86_64-windows export list
         uses: actions/upload-artifact@v4
         with:
@@ -566,6 +655,15 @@ jobs:
           path: |
             tmp/pc/win64/sdk/exports.x86_64-windows.txt
             tmp/pc/win64/source
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload the i386 export list
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-exports-i386
+          path: |
+            tmp/pc/win32/sdk/exports.i386.txt
+            tmp/pc/win32/source
           if-no-files-found: error
           retention-days: 14
 
