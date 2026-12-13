@@ -5628,6 +5628,17 @@ copy's progress outside the traded card data. Each slot replacement is
 atomic, and when the second write fails the first slot is put back as it
 was, so the trade happens to both saves or to neither.
 
+**Deleting a save** (issue #581): in the Save game list, Triangle on a slot asks
+"Delete this save?", with No chosen. The slot marked (current) is refused, as
+it is the game in play, and an empty one only buzzes; a damaged one can go.
+The file is not erased: it is renamed to `saves/deleted/slotNN-<n>.sav`, `n`
+going up with every delete, and the 10 newest are kept, so a save deleted by
+mistake is put back by copying it to `saves/slotNN.sav`. What is kept
+under its token (`packs/`, `tower/`, its part of `cards/`) stays as long as the
+copy does (`SaveSlots_ProgressTokens`); a new save has a new token and reads
+none of it. An export of the saves takes `saves/deleted` along, and a
+replay deletes only its own copies, as it plays on folders of its own.
+
 The first time the saves are used, the save on each old memory card image
 (`memcard1.mcd`, `memcard2.mcd`) is copied into slot 1 and 2, never over a
 slot that is already there. `saves/.cards-imported` marks that done; a card
@@ -5637,7 +5648,7 @@ The first time the `saves` folder is created, the game's save
 (`BASLUS-01411-YUGIOH`) on `memcard1.mcd` and `memcard2.mcd` is copied into
 slots 1 and 2. The card images are only read. `pc_save_slots` tests the slot
 files and the import. `pc_save_menu` covers save/load/cancel, overwrite
-defaults, pair selection, trade validation and backup consistency. The
+and delete defaults, pair selection, trade validation and backup consistency. The
 menu's own state is a save-state chunk (`save-menu`), so a state taken with
 the menu open resumes in it; each poll supplies the current build's
 integrity callback, including after loading a state in a fresh process.

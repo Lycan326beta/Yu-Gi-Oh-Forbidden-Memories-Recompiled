@@ -307,14 +307,12 @@ void Tower_SaveLoaded(const void *state)
  * load. None while a slot cannot be read (its token is not known). */
 static void forget_progress(unsigned written)
 {
-    unsigned live[SAVE_SLOT_COUNT], token;
+    unsigned live[SAVE_SLOT_TOKENS], token;
     char directory[1024], path[1024], *slash;
     struct dirent *item;
     DIR *folder;
-    int slot, i;
-    for (slot = 0; slot < SAVE_SLOT_COUNT; slot++) {
-        if (SaveSlots_ReadToken(slot, &live[slot])) return;
-    }
+    int i, count = SaveSlots_ProgressTokens(live);
+    if (count < 0) return;
     if (progress_path(directory, sizeof(directory), 1)) return;
     slash = strrchr(directory, '/');
     if (!slash) return;
@@ -322,7 +320,7 @@ static void forget_progress(unsigned written)
     if (!(folder = opendir(directory))) return;
     while ((item = readdir(folder)) != NULL) {
         int still = token_named(item->d_name, &token) ? token == written : 1;
-        for (i = 0; i < SAVE_SLOT_COUNT && !still; i++) still = live[i] == token;
+        for (i = 0; i < count && !still; i++) still = live[i] == token;
         if (!still && !progress_path(path, sizeof(path), token)) remove(path);
     }
     closedir(folder);
