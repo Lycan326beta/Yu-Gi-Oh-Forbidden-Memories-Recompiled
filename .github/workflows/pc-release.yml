@@ -166,6 +166,7 @@ jobs:
           PYINSTALLER_COMPILE_BOOTLOADER: "1"
         run: |
           python -m pip install --no-binary pyinstaller pyinstaller==6.18.0
+          python -m pip install --require-hashes --only-binary :all: -r tools/pc/fm_editor/requirements-build.txt
           python tools/pc/fm_editor/build_exe.py --dist tmp/fm-editor --version "$PACKAGE_VERSION"
           python - <<'EOF'
           import os, zipfile
@@ -177,6 +178,7 @@ jobs:
                       path = os.path.join(directory, name)
                       archive.write(path, f"{folder}/{os.path.relpath(path, 'tmp/fm-editor/fm-editor')}".replace(os.sep, "/"))
               archive.write("tools/pc/fm_editor/README.md", f"{folder}/fm-editor-README.md")
+              archive.write("tmp/fm-editor/fm-editor-THIRD_PARTY_NOTICES.txt", f"{folder}/fm-editor-THIRD_PARTY_NOTICES.txt")
           EOF
       # The shipped programs on VirusTotal (notes/pc-release.md, "VirusTotal"):
       # uploaded, so only for release builds: tags and manual runs, never
@@ -234,6 +236,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e PACKAGE_VERSION -e GITHUB_SHA -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" python:3.12-bullseye sh -ec '
             python -m pip install --root-user-action=ignore pyinstaller==6.18.0
+            python -m pip install --root-user-action=ignore --require-hashes --only-binary :all: -r tools/pc/fm_editor/requirements-build.txt
             python tools/pc/fm_editor/build_exe.py --dist tmp/fm-editor --version "$PACKAGE_VERSION"
             python - <<EOF
           import os, tarfile
@@ -244,6 +247,7 @@ jobs:
           with tarfile.open(f"dist/fm-editor-{version}-linux.tar.gz", "w:gz", compresslevel=9) as archive:
               archive.add("tmp/fm-editor/fm-editor", f"{folder}/fm-editor", filter=mode(0o755))
               archive.add("tools/pc/fm_editor/README.md", f"{folder}/fm-editor-README.md", filter=mode(0o644))
+              archive.add("tmp/fm-editor/fm-editor-THIRD_PARTY_NOTICES.txt", f"{folder}/fm-editor-THIRD_PARTY_NOTICES.txt", filter=mode(0o644))
           EOF
             chown -R "$HOST_UID:$HOST_GID" tmp/fm-editor dist'
       - name: Test shipped FM Editor (Windows)
@@ -606,11 +610,13 @@ jobs:
         run: |
           python -c 'import tkinter; assert tkinter.TkVersion == 8.6'
           python -m pip install pyinstaller==6.18.0
+          python -m pip install --require-hashes --only-binary :all: -r tools/pc/fm_editor/requirements-build.txt
           python tools/pc/fm_editor/build_exe.py --dist tmp/fm-editor --version "$PACKAGE_VERSION"
           folder="tmp/fm-editor-release/yfm-redecomp-$PACKAGE_VERSION"
           mkdir -p "$folder"
           ditto tmp/fm-editor/fm-editor.app "$folder/fm-editor.app"
           cp tools/pc/fm_editor/README.md "$folder/fm-editor-README.md"
+          cp tmp/fm-editor/fm-editor-THIRD_PARTY_NOTICES.txt "$folder/"
           ditto -c -k --norsrc --keepParent "$folder" "tmp/pc-release/macos-arm64/fm-editor-$PACKAGE_VERSION-macos-arm64.zip"
       - name: Test shipped FM Editor (macOS)
         run: python tools/pc/test_editor_package.py "tmp/pc-release/macos-arm64/fm-editor-$PACKAGE_VERSION-macos-arm64.zip" --version "$PACKAGE_VERSION"

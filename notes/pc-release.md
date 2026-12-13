@@ -53,6 +53,37 @@ labels (a false positive): Bitdefender's engines over the GitHub runner's PDB
 path, the rest with no reason given, in the release that had gained the
 DEP-policy imports. `test_package.py` checks all of these on every release.
 
+## The FM Editor's pictures and Pillow
+
+The FM Editor (`tools/pc/fm_editor`) imports pictures through one reader,
+`images.py`: PNG always, and JPEG, BMP, WebP and GIF through Pillow (a picture
+is read by its content, turned upright by its EXIF orientation, its first
+frame taken, at most 64 million pixels; the mod keeps a PNG, which is all the
+game reads, and a PNG the user chose is kept byte for byte).
+
+- **The packaged editor ships Pillow**, pinned to one version (`images.PILLOW`
+  and `build_exe.py`'s `PILLOW`): the three release jobs run Python 3.12.
+  Each installs it from `tools/pc/fm_editor/requirements-build.txt`, which has
+  the three wheels' sha256 (`--require-hashes`). A new version changes that
+  file and the two `PILLOW`s; take the newest, as a modder opens pictures made
+  by others and old versions have known holes (12.1.1 had dozens). The build keeps the
+  editor's formats only (PNG, JPEG, BMP, WebP, GIF: `PILLOW_PLUGINS` in
+  `build_exe.py`, through a hook of its own that replaces PyInstaller's, which
+  would bring every plugin in), so AVIF, TIFF, JPEG 2000 and the Tk bindings
+  stay out.
+- **From the source it still runs without it**: standard library and Tk only,
+  and a JPEG chosen there says it needs Pillow instead of failing with a
+  traceback. `python -m pip install pillow` adds the other formats.
+- **Licences**: each archive ships `fm-editor-THIRD_PARTY_NOTICES.txt` beside
+  the guide. `build_exe.py` writes it: `tools/pc/fm_editor/THIRD_PARTY_NOTICES.txt`,
+  then the licence file of the Pillow it packed, which has those of the
+  libraries in its wheel (libjpeg-turbo, libwebp, zlib-ng...), as the game's macOS
+  bundle ships `SDL3.txt`, `libpng.txt`, `zlib.txt` and `FreeType.txt` in
+  `Contents/Resources/licenses`. Python's and Tcl/Tk's licences are the ones
+  PyInstaller's build already puts in the archive.
+  `test_editor_package.py` checks the file is there and that the shipped
+  editor's self-test reports every format (Pillow found).
+
 ## Launch experience
 
 If a remembered or auto-detected disc is available, launch goes straight

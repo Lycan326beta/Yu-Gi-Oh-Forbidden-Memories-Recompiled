@@ -1205,7 +1205,7 @@ class GuiTest(GuiCase):
         app.load_mod(mod)
         app.update()
         texts = {str(w.cget("text")) for w in enabled() if isinstance(w, tk.ttk.Button)}
-        self.assertTrue({"Add pack", "Simulate...", "Apply", "Import PNG...", "Add tier"} <= texts, texts)
+        self.assertTrue({"Add pack", "Simulate...", "Apply", "Import image...", "Add tier"} <= texts, texts)
         self.assertNotIn("Export...", texts)     # no picture of its own to export
 
     def test_text_preview(self):
