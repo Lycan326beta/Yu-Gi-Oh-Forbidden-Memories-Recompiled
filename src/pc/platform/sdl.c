@@ -100,10 +100,15 @@ static int use_gl;
  * presents, in an ES 3.0 context asked of it, and the OpenGL picture pass
  * (gl_picture.c) draws in that context between the renderer's batches
  * (es_enter, es_leave). The pass's frame is shown through a texture of
- * SDL's own, es_shown, which the pass copies the shown area into. */
+ * SDL's own, es_shown, which the pass copies the shown area into. With an
+ * effect on, present_pass.c draws that texture (or the software GPU's
+ * picture) into the window itself, in the same context (es_show_filtered). */
 static int es_wanted;           /* ask for an ES 3.0 context for the renderer */
 static SDL_GLContext es_context; /* the renderer's, when it is ES 3 */
 static int es_picture;          /* the pass is on in it */
+static int es_effects;          /* present_pass.c runs in it */
+static GLuint es_sampler, es_soft; /* es_show_filtered: how it reads a picture; the software GPU's */
+static int es_soft_w, es_soft_h;
 static SDL_Texture *es_shown;
 static int es_shown_w, es_shown_h, es_shown_last; /* last: the window's last frame was the pass's */
 static PFNGLBINDFRAMEBUFFERPROC es_bind_framebuffer;
@@ -1866,12 +1871,18 @@ static void upload_overlay(int x, int y, int w, int h)
     }
 }
 
+/* A rectangle of the window through PresentPass_Quad, which takes clip space. */
+static void clip_quad(float x, float y, float w, float h, float s0, float t0, float s1, float t1)
+{
+    PresentPass_Quad(2 * x / layout.win_w - 1, 1 - 2 * y / layout.win_h,
+                     2 * w / layout.win_w, -2 * h / layout.win_h, s0, t0, s1, t1);
+}
+
 static void gl_quad_part(GLuint texture, float x, float y, float w, float h, float s0, float t0, float s1, float t1)
 {
     glBindTexture(GL_TEXTURE_2D, texture);
 #ifdef __APPLE__
-    PresentPass_Quad(2 * x / layout.win_w - 1, 1 - 2 * y / layout.win_h,
-                     2 * w / layout.win_w, -2 * h / layout.win_h, s0, t0, s1, t1);
+    clip_quad(x, y, w, h, s0, t0, s1, t1);
 #else
     glBegin(GL_QUADS);
     glTexCoord2f(s0, t0); glVertex2f(x, y);
@@ -2033,6 +2044,81 @@ static void draw_overlay(int *x, int *y, int *w, int *h)
     }
 }
 
+/* OpenGL ES with an effect on (present_pass.h): the window cleared and the
+ * picture drawn into it through the pass, as the desktop presenter does.
+ * 0: nothing was drawn, and SDL's renderer shows the picture plainly. */
+static int es_show_filtered(void)
+{
+    static PFNGLACTIVETEXTUREPROC active_texture;
+    static PFNGLGENSAMPLERSPROC gen_samplers;
+    static PFNGLBINDSAMPLERPROC bind_sampler;
+    static PFNGLSAMPLERPARAMETERIPROC sampler_parameter;
+    int output_w, output_h, w, h, smoothed, effects;
+    GLuint texture;
+    GLint filter = Settings_Get(SET_FILTER) ? GL_LINEAR : GL_NEAREST;
+    if (!es_context || !es_effects || !PresentPass_Wanted()) return 0;
+    if (!SDL_GetWindowSizeInPixels(window, &output_w, &output_h)) return 0;
+    if (!active_texture) {
+        active_texture = (PFNGLACTIVETEXTUREPROC)SDL_GL_GetProcAddress("glActiveTexture");
+        gen_samplers = (PFNGLGENSAMPLERSPROC)SDL_GL_GetProcAddress("glGenSamplers");
+        bind_sampler = (PFNGLBINDSAMPLERPROC)SDL_GL_GetProcAddress("glBindSampler");
+        sampler_parameter = (PFNGLSAMPLERPARAMETERIPROC)SDL_GL_GetProcAddress("glSamplerParameteri");
+    }
+    if (!active_texture || !gen_samplers || !bind_sampler || !sampler_parameter) return 0;
+    es_enter();
+    active_texture(GL_TEXTURE0);
+    if (es_shown_last && es_shown) {
+        texture = (GLuint)SDL_GetNumberProperty(SDL_GetTextureProperties(es_shown),
+                                                SDL_PROP_TEXTURE_OPENGLES2_TEXTURE_NUMBER, 0);
+        w = es_shown_w;
+        h = es_shown_h;
+        smoothed = GlPicture_Scale() >= 2;
+    } else {
+        /* A texture of our own: how SDL orders the one it makes of these
+         * pixels is its own business. ES takes no BGRA, so red and blue are
+         * exchanged as it is read. */
+        w = picture_w;
+        h = picture_h;
+        smoothed = 0;
+        if (!es_soft) glGenTextures(1, &es_soft);
+        texture = es_soft;
+        glBindTexture(GL_TEXTURE_2D, es_soft);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        if (es_soft_w != w || es_soft_h != h) {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
+            es_soft_w = w;
+            es_soft_h = h;
+        }
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, picture_pixels);
+    }
+    if (!es_sampler) {
+        gen_samplers(1, &es_sampler);
+        sampler_parameter(es_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        sampler_parameter(es_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    /* A sampler, since SDL remembers the filter it set on its texture. */
+    sampler_parameter(es_sampler, GL_TEXTURE_MIN_FILTER, filter);
+    sampler_parameter(es_sampler, GL_TEXTURE_MAG_FILTER, filter);
+    bind_sampler(0, es_sampler);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    PresentPass_TextureSize(w, h);
+    effects = PresentPass_Begin(texture, h, 0.0f, 0.0f, 1.0f, 1.0f, smoothed);
+    if (effects) {
+        glViewport(0, 0, output_w, output_h);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        clip_quad(layout.dst.x, layout.dst.y, layout.dst.w, layout.dst.h, 0, 0, 1, 1);
+        PresentPass_End();
+    }
+    bind_sampler(0, 0);
+    es_leave();
+    return effects;
+}
+
 static void show(void)
 {
     SDL_FRect physical;
@@ -2111,15 +2197,17 @@ static void show(void)
     physical.y = layout.dst.y * layout.pixel_y;
     physical.w = layout.dst.w * layout.pixel_x;
     physical.h = layout.dst.h * layout.pixel_y;
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    SDL_RenderClear(renderer);
-    /* OpenGL ES: the pass's frame (es_take_frame), also when the menu is
-     * repainted over it. */
-    if (es_shown_last && es_shown) {
-        SDL_SetTextureScaleMode(es_shown, Settings_Get(SET_FILTER) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
-        SDL_RenderTexture(renderer, es_shown, NULL, &physical);
-    } else {
-        SDL_RenderTexture(renderer, picture, NULL, &physical);
+    if (!es_show_filtered()) {
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        /* OpenGL ES: the pass's frame (es_take_frame), also when the menu is
+         * repainted over it. */
+        if (es_shown_last && es_shown) {
+            SDL_SetTextureScaleMode(es_shown, Settings_Get(SET_FILTER) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+            SDL_RenderTexture(renderer, es_shown, NULL, &physical);
+        } else {
+            SDL_RenderTexture(renderer, picture, NULL, &physical);
+        }
     }
     SDL_RenderTexture(renderer, overlay, NULL, NULL);
     if (window_shot_pending) {
@@ -2973,6 +3061,7 @@ static void es_open(int start_pass)
     LOG(LOG_WINDOW, "OpenGL ES renderer %s, version %s, video %s", glGetString(GL_RENDERER), glGetString(GL_VERSION),
         SDL_GetCurrentVideoDriver());
     es_picture = start_pass ? GlPicture_Init() : 0;
+    es_effects = PresentPass_InitEs();
     es_leave();
 }
 
@@ -3014,7 +3103,10 @@ static void reset_renderer(void)
     fprintf(stderr, "memories-pc: the renderer's device was reset (%s); making it again\n",
             SDL_GetRendererName(renderer));
     GlPicture_Lost();
-    es_picture = 0;
+    PresentPass_Lost();
+    es_picture = es_effects = 0;
+    es_sampler = es_soft = 0;
+    es_soft_w = es_soft_h = 0;
     es_context = NULL;
     SDL_DestroyRenderer(renderer); /* and the textures */
     picture = overlay = es_shown = NULL;
@@ -3036,6 +3128,7 @@ static void reset_renderer(void)
         es_leave();
     }
     Menu_SetHdPicture(es_picture);
+    Menu_SetPresentPass(es_effects ? MENU_PRESENT_PASS_ES : 0);
     swap_interval = -1; /* set again on the new renderer */
     menu_dirty = 1;
 }
@@ -3616,7 +3709,8 @@ int Platform_Open(const char *title)
         Monitor_Fact("gpu", "no OpenGL: SDL renderer %s", SDL_GetRendererName(renderer));
         LOG(LOG_WINDOW, "SDL fallback renderer %s, video %s", SDL_GetRendererName(renderer), SDL_GetCurrentVideoDriver());
     }
-    Menu_SetPresentPass(use_gl); /* present_pass.c: the desktop presenter's alone */
+    /* present_pass.c: the desktop presenter, or OpenGL ES 3 */
+    Menu_SetPresentPass(use_gl ? MENU_PRESENT_PASS_ALL : es_effects ? MENU_PRESENT_PASS_ES : 0);
     /* The mods, now there is a window to show them on: a big one takes
      * minutes on a phone (loading.h). Nothing Menu_Init or the picture pass
      * set up above reads them; the window's pointer, mouse and overlay hooks

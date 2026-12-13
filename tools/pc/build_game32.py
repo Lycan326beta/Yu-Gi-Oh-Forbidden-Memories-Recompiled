@@ -221,7 +221,7 @@ if PORTABLE:
 # (see notes/pc-build.md), else X11. --backend or MEMORIES_BACKEND picks.
 SDL_BUILD = "tmp/pc/sdl-m32-portable"   # build_linux_sysroot.py
 SDL_SOURCE = "tmp/pc/sdl-source/SDL3-3.4.16"
-ANDROID_BACKEND = {"src/pc/render/present_pass.c": "src/pc/render/gl_desktop_none.c"}
+ANDROID_BACKEND = ["src/pc/render/gl_desktop_none.c"]
 # Android's libmain.so is only a loader (src/pc/platform/android_loader.c)
 # that puts the game, libgame.so, at the address it is linked at: save
 # states and crash symbols then hold from one launch to the next. The range
@@ -1202,8 +1202,8 @@ def main():
         options.build = options.build.replace("\\", "/")
     # Android's GLES has none of desktop GL's fixed function, which the
     # present pass and sdl.c's GL presenter call: that path is never taken
-    # there (Platform_HasDesktopGL), and gl_desktop_none.c stands in for it.
-    NATIVE.extend(ANDROID_BACKEND.get(source, source) if ANDROID else source for source in BACKENDS[options.backend])
+    # there (Platform_HasDesktopGL), and gl_desktop_none.c completes the link.
+    NATIVE.extend(BACKENDS[options.backend] + (ANDROID_BACKEND if ANDROID else []))
     NATIVE.sort()
     if ANDROID:
         if options.backend != "sdl":

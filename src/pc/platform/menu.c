@@ -1301,14 +1301,14 @@ static void set_reason(int id, const char *why)
     if (why || had) Menu_SetItemEnabled(id, !why);
 }
 
-/* The desktop presenter's effects (present_pass.c) are not run on the
- * OpenGL ES path (Android, sdl.c's es_picture) or by the SDL fallback.
+/* The effects (present_pass.c) need the desktop presenter or an OpenGL ES 3
+ * context (Android): the SDL fallback does not run them.
  * xBR is also the OpenGL picture pass's, on the textures, at Internal 2x
  * and up (gl_picture.c). */
 static void update_effect_items(int console, const char *no_picture)
 {
 #ifdef __ANDROID__
-    const char *why = present_pass ? NULL : "not on Android yet";
+    const char *why = present_pass ? NULL : "needs OpenGL ES 3";
 #else
     const char *why = present_pass ? NULL : "needs desktop OpenGL";
 #endif
@@ -1316,7 +1316,7 @@ static void update_effect_items(int console, const char *no_picture)
     set_reason(MENU_ITEM_CRT, why);
     set_reason(MENU_ITEM_FLASH, why);
     set_reason(MENU_ITEM_FILTER_SHARP, why);
-    set_reason(MENU_ITEM_XBR, present_pass ? NULL : !hd_picture ? no_picture : console ? "needs Internal 2x" : NULL);
+    set_reason(MENU_ITEM_XBR, present_pass == MENU_PRESENT_PASS_ALL ? NULL : !hd_picture ? no_picture : console ? "needs Internal 2x" : NULL);
 }
 
 /* HD text takes effect in the OpenGL pass at Internal 2x and up; the
@@ -1362,7 +1362,7 @@ void Menu_SetHdPicture(int on)
 
 void Menu_SetPresentPass(int on)
 {
-    present_pass = !!on;
+    present_pass = on;
     update_hd_items();
 }
 
