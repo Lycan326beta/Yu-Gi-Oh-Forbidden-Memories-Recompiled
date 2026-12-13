@@ -907,8 +907,8 @@ static void apply_replay_mods(ReplayHeader *header, const char *recording)
 
 /* The game's settings of a replay, laid over the player's for this run (settings.h, Settings_Override): every G
  * and P setting of the file's `F settings:` line. A key the line lacks (a file that predates a setting) plays at
- * its default, the game as it was before it: Skip the intro movie of the player's would part a recording from
- * boot at its first frames. Its mods go the same way (apply_replay_mods). 0, or -1 with a notice when the file is no one to
+ * its default, the game as it was before it: Skip the intro movie, or Campaign music in Free Duel, of the
+ * player's would part a recording from boot at its first frames. Its mods go the same way (apply_replay_mods). 0, or -1 with a notice when the file is no one to
  * play: made by a newer format, or on the real-time clock, where each VBlank came at its own moment. */
 static int apply_replay_settings(const char *file, const char *recording)
 {
