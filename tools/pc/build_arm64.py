@@ -928,12 +928,9 @@ def main():
     target = TARGETS[args.target]
     natives = native_sources(target)
     if ANDROID_BIN:
-        # GLES has no desktop GL presenter (build_game32.py ANDROID_BACKEND);
+        # GLES has no fixed function (build_game32.py ANDROID_BACKEND);
         # the loader is libmain.so's own unit.
-        natives = sorted(
-            {"src/pc/render/gl_desktop_none.c" if s == "src/pc/render/present_pass.c" else s
-             for s in natives}
-        )
+        natives = sorted({*natives, "src/pc/render/gl_desktop_none.c"})
     required = {
         "src/pc/guest/translated_image_backend.c",
         "src/pc/guest/state_translated.c",

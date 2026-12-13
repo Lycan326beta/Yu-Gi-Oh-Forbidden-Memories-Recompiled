@@ -53,6 +53,9 @@ UNUSED_GAME_FUNCTION(GlPicture_TakeRefusedScale)
 /* The software-controls fixture has no GL core presenter; as on the
  * unsupported backend, report unavailable so SDL can keep its plain path. */
 int PresentPass_InitCore(void) { return 0; }
+int PresentPass_InitEs(void) { return 0; }
+void PresentPass_Lost(void) {}
+void PresentPass_TextureSize(int w, int h) { (void)w; (void)h; }
 UNUSED_GAME_FUNCTION(ModsWindow_Event)
 UNUSED_GAME_FUNCTION(ModsWindow_Redraws)
 UNUSED_GAME_FUNCTION(ModsWindow_RequestClose)
@@ -101,6 +104,7 @@ UNUSED_GAME_FUNCTION(DeckMenu_Request)
 UNUSED_GAME_FUNCTION(PresentPass_Wanted)
 UNUSED_GAME_FUNCTION(PresentPass_Begin)
 UNUSED_GAME_FUNCTION(PresentPass_End)
+UNUSED_GAME_FUNCTION(PresentPass_Quad)
 UNUSED_GAME_FUNCTION(FusionHelper_Viewport)
 UNUSED_GAME_FUNCTION(Platform_HasDesktopGL)
 UNUSED_GAME_FUNCTION(Menu_Open)

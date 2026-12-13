@@ -87,11 +87,11 @@ typedef enum {
     MENU_ITEM_RESTART, /* Game > Restart game: asks, then goes back as MENU_ITEM_TITLE does */
     MENU_ITEM_PGXP, /* Video > Precise geometry: needs the OpenGL picture pass at Internal 2x and up,
                      * no software-GPU fallback (Menu_SetHdPicture) */
-    MENU_ITEM_COLOR, /* Video > Color, and Effects > CRT scanlines and Reduce flashes: the desktop
-                      * presenter's (present_pass.c, Menu_SetPresentPass) */
+    MENU_ITEM_COLOR, /* Video > Color, and Effects > CRT scanlines and Reduce flashes: the
+                      * present pass's (present_pass.c, Menu_SetPresentPass) */
     MENU_ITEM_CRT,
     MENU_ITEM_FLASH,
-    MENU_ITEM_XBR, /* Video > Effects > xBR: the desktop presenter's, or the OpenGL picture
+    MENU_ITEM_XBR, /* Video > Effects > xBR: the present pass's, or the OpenGL picture
                     * pass's at Internal 2x and up */
     MENU_ITEM_HD_FAST /* Video > Fast HD pack drawing: the OpenGL picture pass's, at Internal 2x and up */
 } MenuItemId;
@@ -212,10 +212,11 @@ void Menu_SetPlatformItems(int windows, int window_modes, int update_check);
  * nothing: they are dimmed with the reason beside them. */
 void Menu_SetHdPicture(int on);
 /* Whether the backend runs the present pass (present_pass.h: the desktop
- * OpenGL presenter). Without it Video > Color, CRT scanlines, Reduce
+ * OpenGL presenter, or OpenGL ES 3). Without it Video > Color, CRT scanlines, Reduce
  * flashes and Sharp bilinear would do nothing, and xBR needs the OpenGL
  * picture pass at Internal 2x: they are dimmed with the reason beside
  * them. On until the backend says otherwise. */
+enum { MENU_PRESENT_PASS_ALL = 1, MENU_PRESENT_PASS_ES }; /* ES: all but xBR, too slow on a phone */
 void Menu_SetPresentPass(int on);
 
 /* A notice over the middle of the picture, drawn with the menu (also while

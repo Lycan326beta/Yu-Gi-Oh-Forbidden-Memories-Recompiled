@@ -2302,12 +2302,30 @@ settings that are off at their defaults:
 
 While every effect is at its default, the pass is not used, and the picture
 is drawn by the fixed-function quad exactly as before. The SDL_Render
-fallback (no OpenGL) has no pass, and neither has the OpenGL ES path
-(Android, below): where it does not run, Video > Color, CRT scanlines,
+fallback (no OpenGL) has no pass: there Video > Color, CRT scanlines,
 Reduce flashes and Sharp bilinear are dimmed with the reason beside them
-("not on Android yet", "needs OpenGL"), and xBR, the OpenGL picture's at
-2x and up there, says "needs Internal 2x" at 1x (`Menu_SetPresentPass`,
-from `use_gl`). On a phone (2400x1080) with Integer scaling, Internal 4x
+("needs desktop OpenGL", "needs OpenGL ES 3": `Menu_SetPresentPass`).
+
+**On OpenGL ES 3 (Android, below)** the same programs run in the context
+SDL's renderer draws in: `es_show_filtered` (`sdl.c`) flushes the renderer,
+clears the window and draws the picture into it through the pass, and the
+renderer then draws the menu over it. No texture or copy is added, and with
+every effect off nothing of it runs. The source is `es_shown`, or at
+Internal 1x the software GPU's pixels in a texture of its own, red and blue
+exchanged by its swizzle. A sampler object sets the filter, since SDL
+remembers the one it set on its texture. `present_pass.c` picks the profile
+when it starts (`PresentPass_InitCore`, `PresentPass_InitEs`): GLSL 1.20 and
+fixed function, 1.50 on macOS, 3.00 ES; the last two share a vertex buffer.
+The flash level is kept in `GL_RGB10_A2` there, the most bits ES 3.0 can
+draw into. xBR is not part of it: over the whole screen it took the A22 to
+21 frames a second, so at 1x its row says "needs Internal 2x", as before.
+Checked (2026-12-12), `MEMORIES_GLES=1` against desktop GL on Mesa, at 1x, 2x
+and 4x: at most 24 pixels of 691,200 differ by more than 2 levels; the same
+after `MEMORIES_TEST_GL_RESET`; over the full-duel replay the biggest rise
+in brightness is 0.42, and 0.26 with Reduce flashes, on both. On the A22
+every effect holds 60 frames a second at Internal 4x.
+
+On a phone (2400x1080) with Integer scaling, Internal 4x
 shows the 1280x960 picture pixel for pixel, so Filtering has nothing to
 filter there; at 1x and 2x, or with Fit to window, Smooth shows.
 
@@ -4422,9 +4440,9 @@ make its textures again without the other. (Wrapping the pass's own
 texture as an SDL texture does not work: SDL's `GLES2_CreateTexture`
 specifies the storage of a texture it is handed, which wipes it.) A
 repaint of the menu over a still frame shows the same texture again.
-`use_gl` stays 0 on this path: the desktop presenter and Video > Color
-(`present_pass.c`, fixed function) are desktop only; their menu rows are
-dimmed there ("Present pass" above). A device without
+`use_gl` stays 0 on this path: the desktop presenter is not used, and the
+effects of `present_pass.c` are drawn in the renderer's context ("Present
+pass" above). A device without
 ES 3 (or a failed context) gets the renderer SDL picks and the software
 picture, as before, and Video > HD text says "needs OpenGL ES 3".
 
@@ -6732,9 +6750,9 @@ launch, let it crash, remove the line, launch again; `adb shell ls
 - `src/pc/compat/android/`: `android_compat.h`, force-included in every
   native unit (below-API fallbacks, no system headers), and a header-only
   `fontconfig/fontconfig.h` answering the port's few fontconfig calls with
-  `/system/fonts`. `src/pc/render/gl_desktop_none.c` replaces
-  `present_pass.c`: desktop GL's fixed function does not exist in GLES and
-  is never reached there.
+  `/system/fonts`. `src/pc/render/gl_desktop_none.c` completes the link:
+  desktop GL's fixed function does not exist in GLES and is never reached
+  there.
 - In the SDL backend (`sdl.c`), under `SDL_PLATFORM_ANDROID`: Back closes
   a menu or answers a notice as Esc does, closes the deck slot screen, and
   otherwise asks "Quit the game?" with Quit, Menu (opens the first menu: the
@@ -7131,8 +7149,7 @@ Paused on 2026-09-29 until the 64-bit (relocatable guest) work is done.
   Controls... are panels inside the window (above).
 - **Restart:** done through `Restart.java` (above); the crash monitor,
   which re-executes the program, stays off.
-- Video > Color (the present pass, desktop GL's fixed function) and no
-  update check. Internal 2x and 4x, HD text and PGXP are drawn by the GPU
+- No update check. Internal 2x and 4x, HD text and PGXP are drawn by the GPU
   on OpenGL ES 3 ("OpenGL ES 3 (Android)"); a phone without ES 3 keeps the
   software picture, which is slow above 1x.
 - Android TV: out of scope (no document picker there; M3's notes on the TV
