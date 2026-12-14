@@ -576,7 +576,7 @@ def not_this_game(path: Path, executable: Path) -> str | None:
         # turns it on.
         if "mod_set" in header:
             code = [mod for mod, detail in (header.get("mod_set") or {}).items()
-                    if "code/" in detail and "x86_64-windows:" not in detail]
+                    if "code/" in detail and ":" in detail and "x86_64-windows:" not in detail]
         else:
             settings = header.get("settings") or {}
             code = [mod for mod in header.get("mods") or []

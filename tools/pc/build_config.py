@@ -91,6 +91,17 @@ TARGETS = {
     },
 }
 
+# Lua 5.4 and the port's side of it, for script mods (src/pc/mods/lua_runtime.h). Every game has them, as native
+# code.
+LUA_SOURCES = {
+    path.relative_to(ROOT).as_posix()
+    for path in (*(ROOT / "src/pc/third_party/lua").glob("*.c"), *(ROOT / "src/pc/mods").glob("lua_*.c"))
+}
+
+# Its names are not lent to code mods (nor its headers, build_game32.py write_sdk): once lent, they could never change.
+LUA_NAME = re.compile(r"lua(open|i|[A-Z])?_|MemoriesLua")
+
+
 BACKENDS = {
     "sdl": [
         "src/pc/platform/sdl.c",
@@ -342,6 +353,7 @@ def native_sources(target, backend="sdl"):
             path.relative_to(ROOT).as_posix()
             for path in (ROOT / "src/pc/guest").glob("translated*.S")
         )
+    sources.update(LUA_SOURCES)
     return sorted(sources)
 
 
