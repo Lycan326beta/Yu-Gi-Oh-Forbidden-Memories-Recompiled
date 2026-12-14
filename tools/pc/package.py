@@ -128,24 +128,15 @@ X64_INTRO = """Two Windows games
 This is the 64-bit Windows game: the archive whose name ends in
 -windows-x64.zip, which unpacks into a folder whose name ends in -x64.
 The 32-bit game (-windows.zip) runs on 32-bit and 64-bit Windows alike;
-take it if this one does not start. Each unpacks into its own folder:
-both hold a memories-pc.exe and a SDL3.dll, and Windows refuses to start a
-game given the other width's SDL3.dll ("The application was unable to start
-correctly (0xc000007b)").
+take it if this one does not start.
+
+Keep each in its own folder. A memories-pc.exe beside the other game's
+SDL3.dll does not start ("The application was unable to start correctly
+(0xc000007b)"): unpack the archive again into a new folder.
 
 Both keep their files in the same user folder (Your files, below):
 settings, memory-card saves and your mods are shared, not one set per
-game. Each unpacks into a folder of its own, and should stay there: the
-two archives' top folders differ (-x64), so unpacking one does not touch
-the other's folder. Copying one folder's files into the other's mixes them:
-of the files both have (memories-pc.exe, SDL3.dll, README.txt,
-buildid...), the copied one wins, and the files only the other had stay.
-A code mod's objects are not one of those: they have different names
-(<name>.o, <name>.x86_64-windows.o), so they sit side by side, which does
-no harm. Nor do the symbols/<id>.* of two builds, each under its own id.
-What can go wrong is the copy's width: a memories-pc.exe with the other
-game's SDL3.dll does not start ("The application was unable to start
-correctly (0xc000007b)"). What does not cross between them:
+game. What does not cross between them:
   - Save states (F5/F7): a state holds the game's memory as one build laid
     it out, so the other game refuses it by name ("was saved by the 32-bit
     game, and this one is 64-bit"). Keep an in-game save (a memory card

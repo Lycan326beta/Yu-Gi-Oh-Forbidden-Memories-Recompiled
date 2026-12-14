@@ -238,7 +238,7 @@ def check(path, guest_ir_wanted=True):
             # is the release's own, unchanged.
             assert wide == (b"Two Windows games" in readme and b"-windows-x64.zip" in readme
                             and b"Save states (F5/F7)" in readme), "the README does not say which archive this is"
-            assert wide == (b"Extract into a new folder instead" in readme),                 "the README does not say what extracting one archive over the other leaves"
+            assert wide == (b"Keep each in its own folder." in readme), "the README does not say to keep the two apart"
     else:
         with tarfile.open(path) as archive:
             members = archive.getmembers()
