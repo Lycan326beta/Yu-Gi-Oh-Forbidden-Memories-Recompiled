@@ -3503,6 +3503,54 @@ mods](#native-macos-arm64-code-mods) hold here too: the game's annotated
 headers for guest records, no constructors, TLS or assembly. The loader
 puts the object above 4 GB, where no host address passes for a guest one.
 
+## Script mods (experimental)
+
+A mod can bring a Lua script instead of (or beside) a compiled object: one
+text file, the same on every platform, Android included. It is marked
+experimental -- the API is the first version of it and may still change.
+
+```json
+{ "id": "lua-hello", "script": "main.lua" }
+```
+
+`script` is a file inside the mod, as `library` is; a mod with only a script
+needs no `library` at all. The game opens it in a sandbox with no file system,
+no clock and no bytecode: `io`, `os`, `package`, `debug`, `require`,
+`dofile`, `loadfile`, `string.dump` and `math.random` are absent, `load` takes
+text only, and a compiled chunk is refused by name. What it gets is the base
+functions left after those, `string` (without `dump`), `table`, `math`
+(without `random` and `randomseed`), `utf8` and `coroutine`. The script
+reaches the host only through `yfm`:
+
+| | |
+|---|---|
+| `yfm.version`, `yfm.api`, `yfm.id` | the Lua API's version (1), the game's C mod API, the mod's id |
+| `yfm.log(fmt, ...)`, `yfm.log_enabled()` | a line in the log (`MEMORIES_LOG=mods`), as a C mod's `host->log`; the format is `string.format`'s |
+| `yfm.setting(key[, default])`, `yfm.set_setting(key, n)` | the mod's settings, as `host->setting` |
+| `yfm.save.read(name)`, `yfm.save.write(name, text)` | a file in the mod's own `mod-data/<id>/` folder, as `host->open_data` allows |
+| `yfm.input.pad([port])` | the buttons held, `host->pad` |
+| `yfm.draw.size()`, `.text(x, middle, text[, color[, scale]])`, `.text_width(text[, scale])`, `.fill(x, y, w, h[, color[, alpha]])` | the overlay, as `host->overlay_size` and friends (only inside `overlay()`) |
+| `yfm.random([low[, high]])` | the mods' random sequence, the one C mods get and a save state carries |
+
+The functions `init()`, `frame()`, `overlay()` and `reset()` are called if the
+script defines them, where a C mod's callbacks are: `init` when the mod is
+applied, `frame` once a frame, `overlay` when the overlay is drawn (maybe more
+than once a frame: count in `frame`, only draw there), and
+`reset` after a save state loads (the script's own values are not in the
+state: rebuild what depends on the game there). Each has a budget of
+instructions (200,000; 20,000,000 for the script's top level), after which it
+is stopped: an endless loop ends the script with an error, it does not hang
+the game. The budget is one count for the whole call, shared by every
+coroutine (making one costs 1,000), and catching the error with `pcall` does
+not give another. A metatable with `__gc` is refused. What a
+C function does is not counted: `string.find` with a pattern that backtracks
+over a long text can still take long. An error ends the script: the reason is
+beside the mod in the Mods window, and the rest of the mod and the game go
+on. A script gets 8 MiB of memory at most
+(`MEMORIES_LUA_MEMORY_MB` overrides it), kept inside the mods' memory budget.
+
+`examples/mods/lua-hello` is the smallest one: a line of text, a frame count.
+
 ## Palette ramps
 
 `palette_ramps` turns one RGB value into the game's 16-entry text brightness

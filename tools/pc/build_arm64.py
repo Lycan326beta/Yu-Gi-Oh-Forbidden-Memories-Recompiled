@@ -23,6 +23,7 @@ import subprocess
 from pathlib import Path
 
 from build_config import (
+    LUA_SOURCES,
     NOT_LENT_TO_MODS,
     GATED_MODULES,
     MODULE_CONFIG,
@@ -125,6 +126,8 @@ HOST_HEAP_UNITS = {
     # _Convert give a block to their caller, which is this unit. Songs are loaded as a session starts, so the later
     # tokens moved: REGIONS_FORMAT 5. (Their samples, tens of megabytes for a music mod, are in no state any more.)
     "src/pc/audio/replace.c",
+    # A script mod's Lua state is no part of a save state: a load must neither rewind nor free it.
+    *sorted(LUA_SOURCES),
 }
 
 

@@ -750,8 +750,14 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME pc_mips_stack COMMAND memories_mips_stack_test)
     endif()
+    # Lua and the port's side of it (build_config.py, LUA_SOURCES), which mods.c runs script mods with.
+    file(GLOB MEMORIES_LUA_LIBRARY src/pc/third_party/lua/*.c)
+    set_source_files_properties(${MEMORIES_LUA_LIBRARY} PROPERTIES COMPILE_OPTIONS "-w") # its warnings are not ours
+    add_library(memories_lua OBJECT ${MEMORIES_LUA_LIBRARY} src/pc/mods/lua_runtime.c src/pc/mods/lua_sandbox.c
+        src/pc/mods/lua_yfm.c)
+    target_include_directories(memories_lua PRIVATE src)
     # mod_libc.c lends mods the indirect-branch thunks (src/pc/guest/branch_thunks.c).
-    add_executable(memories_mods_test tests/pc/mods_test.c src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/events.c src/pc/mods/hooks.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/mod_libc.c
+    add_executable(memories_mods_test tests/pc/mods_test.c $<TARGET_OBJECTS:memories_lua> src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/events.c src/pc/mods/hooks.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/mod_libc.c
         src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c src/pc/mod_packets.c
         src/pc/mods/model_rows.c src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c)
     target_include_directories(memories_mods_test PRIVATE src)
@@ -765,7 +771,7 @@ if(BUILD_TESTING)
         target_compile_options(memories_mods_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_mods COMMAND memories_mods_test)
-    set(MOD_TEST_SOURCES src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c
+    set(MOD_TEST_SOURCES $<TARGET_OBJECTS:memories_lua> src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c
         src/pc/mods/mod_libc.c src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c src/pc/mod_packets.c
         src/pc/mods/model_rows.c src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c)
     add_executable(memories_mods_signature_test tests/pc/mods_signature_test.c ${MOD_TEST_SOURCES})
@@ -778,6 +784,28 @@ if(BUILD_TESTING)
     target_link_libraries(memories_mods_replay_test PRIVATE m Threads::Threads PNG::PNG)
     add_test(NAME pc_mods_replay COMMAND memories_mods_replay_test)
     add_test(NAME pc_mods_replay_here COMMAND memories_mods_replay_test here)
+    # A script mod's sandbox, budgets, files and random sequence (src/pc/mods/lua_runtime.c), against a stand-in host.
+    add_executable(memories_lua_runtime_test tests/pc/lua_runtime_test.c $<TARGET_OBJECTS:memories_lua> src/pc/platform/paths.c)
+    target_include_directories(memories_lua_runtime_test PRIVATE src tests/pc)
+    target_link_libraries(memories_lua_runtime_test PRIVATE m)
+    if(WIN32)
+        target_link_libraries(memories_lua_runtime_test PRIVATE memories_pc_fs)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(memories_lua_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_lua_runtime COMMAND memories_lua_runtime_test)
+    # A script mod in the mod system (mods.c), over the mods test's fixtures.
+    add_executable(memories_lua_mods_test tests/pc/lua_mods_test.c ${MOD_TEST_SOURCES})
+    target_include_directories(memories_lua_mods_test PRIVATE src)
+    target_link_libraries(memories_lua_mods_test PRIVATE m Threads::Threads PNG::PNG)
+    if(WIN32)
+        target_link_libraries(memories_lua_mods_test PRIVATE memories_pc_fs)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(memories_lua_mods_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_lua_mods COMMAND memories_lua_mods_test)
     add_executable(memories_mods_refused_test tests/pc/mods_refused_test.c ${MOD_TEST_SOURCES})
     target_include_directories(memories_mods_refused_test PRIVATE src)
     target_compile_definitions(memories_mods_refused_test PRIVATE MEMORIES_PC)
