@@ -573,8 +573,13 @@ static int take_disc(const char *uri, char *target, size_t target_size, char *wh
             snprintf(why, why_size, "That file could not be opened.\n\nChoose it again, or copy it to the phone's "
                      "Download folder first and choose it there.\n\n(%s)", said);
         } else {
-            snprintf(why, why_size, "That file could not be read as a Forbidden Memories (USA, SLUS-01411) disc.\n\n"
-                     "Choose the raw .bin file from your .bin/.cue pair, rather than the .cue file.");
+            const char *region = GameFiles_OtherRegion(file);
+            if (region) {
+                snprintf(why, why_size, "This is %s. The game needs the USA disc, SLUS-01411.", region);
+            } else {
+                snprintf(why, why_size, "That file could not be read as a Forbidden Memories (USA, SLUS-01411) disc.\n\n"
+                         "Choose the raw .bin file from your .bin/.cue pair, rather than the .cue file.");
+            }
             SDL_CloseIO(stream);
         }
         disc_call(DISC_CLOSE, NULL, 0, 0);

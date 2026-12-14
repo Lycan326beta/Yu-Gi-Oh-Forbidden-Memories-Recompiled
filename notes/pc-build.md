@@ -6457,7 +6457,10 @@ reaches (Downloads, an SD card, a cloud drive), with no adb and no root.
 Any document is offered (the system knows no type for a `.bin`); the chosen
 one is checked where it is (`SLUS_014.11` on a raw image, as `game_files.c`
 checks) before anything is copied, and a file that is not the disc gets the
-desktop's "Unable to use this ROM" and the welcome box again. A good image
+desktop's "Unable to use this ROM" and the welcome box again. Another
+region's disc is named in that refusal ("This is the European disc (English,
+SLES-03947). The game needs the USA disc, SLUS-01411."), by the executable in
+its ISO root (`GameFiles_OtherRegion`). A good image
 is copied into the app's external files folder, `game/rpg-yfm.bin` under
 `/sdcard/Android/data/org.yfmredecomp.game/files/`, since the right to read
 a picked document does not outlast the app, and is remembered as on the
