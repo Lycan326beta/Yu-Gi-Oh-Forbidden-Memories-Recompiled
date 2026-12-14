@@ -5697,6 +5697,10 @@ save in epsxe000.mcr into slot 2.", "No save of this game found in
 blank.mcd.", ...), Cross closes it. Emulator save states (`.sstate`,
 `.ss0`...) are not memory cards and are not read. Only the USA release's
 saves were checked; another region's loads if it passes the same check.
+**File > Import saves...** takes such a file too (`SaveSlots_ImportCard`), from
+anywhere and under any name, and only reads it: the way in on a phone, whose
+`saves` folder no file manager opens. It fills empty slots at once, with no
+restart; not while the list of saves is open or a replay records or plays.
 `pc_save_slots` tests the finder on each container shape and the folder
 import; `pc_save_menu` the menu's message and load. Checked in game
 (Linux, and the Windows build under Wine): a 128 KiB `.mcr` with another

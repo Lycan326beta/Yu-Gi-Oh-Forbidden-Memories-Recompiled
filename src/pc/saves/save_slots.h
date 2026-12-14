@@ -28,6 +28,7 @@
 
 #define SAVE_SLOT_COUNT 10
 #define SAVE_SLOT_FILE_SIZE 0x2000
+#define SAVE_SLOT_CARD_MAX 0x100000 /* a memory card file read: with a header it is 128 KiB and a bit */
 #define SAVE_SLOT_HEADER_SIZE 0x200
 #define SAVE_SLOT_STATE_SIZE 0x680
 #define SAVE_SLOT_DUPLICATE_OFFSET (SAVE_SLOT_HEADER_SIZE + SAVE_SLOT_STATE_SIZE)
@@ -122,6 +123,11 @@ int SaveSlots_ImportName(const char *name);
  * <name>.imported. `message` gets what to tell the player, or "" when there
  * was no such file. Returns the first slot filled, or -1. */
 int SaveSlots_ImportFolder(SaveSlotCheck check, char *message, size_t size);
+/* The same for one memory card file the player chose (File > Import
+ * saves...), wherever it is and whatever its name; it is only read. Returns
+ * how many saves of the game it holds, with what became of them in
+ * `message`; 0 or -1 (not readable) with "" when it holds none. */
+int SaveSlots_ImportCard(const char *path, SaveSlotCheck check, char *message, size_t size);
 /* The player name of a state, in ASCII (full-width letters, digits and the
  * usual punctuation; anything else becomes '?'). */
 void SaveSlots_StateName(const unsigned char *state, char *out, size_t size);

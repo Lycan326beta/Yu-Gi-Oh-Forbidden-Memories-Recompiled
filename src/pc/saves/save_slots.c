@@ -591,7 +591,7 @@ int SaveSlots_ImportName(const char *name)
 }
 
 #define IMPORT_FILES 32
-#define IMPORT_MAX_SIZE 0x100000 /* a card with a header is 128 KiB and a bit */
+#define IMPORT_MAX_SIZE SAVE_SLOT_CARD_MAX
 
 static int compare_names(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 
@@ -640,7 +640,7 @@ typedef struct {
     const char *from;            /* the file the first copy came from */
 } ImportCount;
 
-static int import_file(const char *path, const char *name, SaveSlotCheck check, ImportCount *count)
+static int import_file(const char *path, const char *name, SaveSlotCheck check, ImportCount *count, int rename_it)
 {
     static unsigned char block[SAVE_SLOT_FILE_SIZE];
     unsigned char *data;
@@ -686,7 +686,7 @@ static int import_file(const char *path, const char *name, SaveSlotCheck check, 
     }
     free(data);
     count->no_room += left_out;
-    if (found && !left_out) mark_imported(path);
+    if (found && !left_out && rename_it) mark_imported(path);
     return found;
 }
 
@@ -717,7 +717,7 @@ int SaveSlots_ImportFolder(SaveSlotCheck check, char *message, size_t size)
             if (!empty_file) empty_file = names[i];
             continue;
         }
-        found = import_file(path, names[i], check, &done);
+        found = import_file(path, names[i], check, &done, 1);
         if (found < 0 && !unreadable) unreadable = names[i];
         if (found == 0 && !empty_file) empty_file = names[i];
         if (found > 0 && !with_saves) with_saves = names[i];
@@ -739,4 +739,26 @@ int SaveSlots_ImportFolder(SaveSlotCheck check, char *message, size_t size)
             snprintf(message, size, "No save of this game found in %s.", empty_file);
     }
     return done.copied ? done.first : -1;
+}
+
+int SaveSlots_ImportCard(const char *path, SaveSlotCheck check, char *message, size_t size)
+{
+    ImportCount done = {-1, -1, 0, 0, 0, NULL};
+    int found = import_file(path, "the file", check, &done, 0);
+    if (size) message[0] = '\0';
+    if (found <= 0 || !size) return found < 0 ? -1 : found;
+    if (done.no_room && !done.copied)
+        snprintf(message, size, "There is no empty slot for %s. Delete a save you do not need and import the file again.",
+                 done.no_room == 1 ? "the save in that file" : "the saves in that file");
+    else if (done.no_room)
+        snprintf(message, size, "Imported %d of that file's saves, the first into slot %d; there was no empty slot for "
+                 "%d more. Free one and import the file again.", done.copied, done.first + 1, done.no_room);
+    else if (done.copied == 1)
+        snprintf(message, size, "Imported the save into slot %d. Choose LOAD on the title screen to play it.", done.first + 1);
+    else if (done.copied)
+        snprintf(message, size, "Imported %d saves, the first into slot %d. Choose LOAD on the title screen to play one.",
+                 done.copied, done.first + 1);
+    else
+        snprintf(message, size, "The save in that file is already in slot %d.", done.already + 1);
+    return found;
 }

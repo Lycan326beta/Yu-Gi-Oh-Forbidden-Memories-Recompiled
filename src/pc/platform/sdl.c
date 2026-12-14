@@ -553,6 +553,9 @@ static void SDLCALL saves_picked(void *userdata, const char *const *files, int f
 }
 
 static const SDL_DialogFileFilter saves_filters[] = {{"Saves (.yfmsaves)", "yfmsaves"}};
+/* Import takes an emulator's memory card too (SaveSlots_ImportName has the extensions). */
+static const SDL_DialogFileFilter import_filters[] = {
+    {"Saves and memory cards", "yfmsaves;mcr;mcd;mc;srm;mem;ddf;vm1;vgs;gme;vmp;mcs;psx;ps1;mcb;psv"}, {"All files", "*"}};
 
 static int saves_open(SavesPick *pick)
 {
@@ -573,7 +576,7 @@ static int saves_answer(SavesPick *pick, char *path, size_t size, char *why, siz
 
 void Platform_ChooseSavesImport(void)
 {
-    if (saves_open(&saves_in)) SDL_ShowOpenFileDialog(saves_picked, &saves_in, window, saves_filters, 1, NULL, false);
+    if (saves_open(&saves_in)) SDL_ShowOpenFileDialog(saves_picked, &saves_in, window, import_filters, 2, NULL, false);
 }
 
 int Platform_ChosenSavesImport(char *path, size_t size, char *why, size_t why_size)
