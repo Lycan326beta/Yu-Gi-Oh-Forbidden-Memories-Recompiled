@@ -434,7 +434,8 @@ layouts and the top row were checked in a window.
 
 **Edit touch layout** (View > Touch controls) moves and resizes the buttons
 over the game, which pauses under it (its clock stops, and comes back as it
-was). A finger on a button drags it, two pinch the selected one, and a row
+was). A finger on a button drags it, two pinch the selected one (the mouse's left
+button is a finger too), and a row
 placed where it covers the fewest buttons has **Done** (keep), **Cancel** (as it was when the
 edit began), **Reset** (this style and orientation's own layout), **-** and
 **+** (a step smaller or larger). Enter is Done, Escape or Android's Back is

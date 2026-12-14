@@ -148,6 +148,9 @@ static int touch_mouse_on_pad;
  * was begun and not settled yet, the clock the game had, to give it back, and
  * how the window was held (1 portrait). */
 static int touch_edit_open, touch_edit_clock, touch_edit_portrait;
+/* The mouse's left button is a finger in the edit, held now. */
+static int touch_edit_mouse;
+#define TOUCH_EDIT_MOUSE UINT64_MAX
 static void touch_edit_settle(void);
 static void save_touch_layout(void);
 static void load_touch_layout(void);
@@ -2654,6 +2657,27 @@ static void pump(void)
         if (event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which == SDL_TOUCH_MOUSEID &&
             (touch_mouse_on_pad || TouchPad_Covers((int)event.motion.x, (int)event.motion.y)))
             continue;
+        /* A mouse edits the touch layout too; the menu bar stays the menu's. */
+        if (TouchPad_Editing() && SDL_GetWindowFromEvent(&event) == window) {
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
+                event.button.y >= Menu_Height()) {
+                touch_edit_mouse = 1;
+                TouchPad_Finger(TOUCH_FINGER_DOWN, TOUCH_EDIT_MOUSE, (int)event.button.x, (int)event.button.y);
+                menu_dirty = 1;
+                continue;
+            }
+            if (event.type == SDL_EVENT_MOUSE_MOTION && touch_edit_mouse) {
+                if (TouchPad_Finger(TOUCH_FINGER_MOVE, TOUCH_EDIT_MOUSE, (int)event.motion.x, (int)event.motion.y))
+                    menu_dirty = 1;
+                continue;
+            }
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT && touch_edit_mouse) {
+                touch_edit_mouse = 0;
+                TouchPad_Finger(TOUCH_FINGER_UP, TOUCH_EDIT_MOUSE, (int)event.button.x, (int)event.button.y);
+                menu_dirty = 1;
+                continue;
+            }
+        }
         if (mouse_relative && SDL_GetWindowFromEvent(&event) == window) {
             if (event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which != SDL_TOUCH_MOUSEID) {
                 mouse_gather(event.motion.xrel, event.motion.yrel);
@@ -4404,6 +4428,31 @@ int Platform_CopyText(const char *text)
 void Platform_OpenMods(void) { Memories_OnHostStack(open_mods_on_host, NULL); }
 void Platform_OpenControls(void) { Memories_OnHostStack(open_controls_on_host, NULL); }
 
+void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int h, int rgb24)
+{
+    PresentCall call = {vram, {stride, x, y, w, h, rgb24, 0}, NULL, 0};
+    Memories_OnHostStack(present_on_host, &call);
+}
+int Platform_PresentPicture(const uint32_t *pixels, int stride, int x, int y, int w, int h, int at_scale)
+{
+    PresentCall call = {pixels, {stride, x, y, w, h, at_scale, 0}, NULL, 0};
+    Memories_OnHostStack(present_picture_on_host, &call);
+    return call.result;
+}
+int Platform_PresentWidePicture(int x, int y, int w, int h, int wide_w, int at_scale)
+{
+    PresentCall call = {NULL, {x, y, w, h, wide_w, at_scale, 0}, NULL, 0};
+    Memories_OnHostStack(present_wide_on_host, &call);
+    return call.result;
+}
+int Platform_StartAudio(void (*mix)(int16_t *, size_t))
+{
+    PresentCall call = {NULL, {0}, mix, 0};
+    Memories_OnHostStack(start_audio_on_host, &call);
+    return call.result;
+}
+#endif
+
 /* View > Touch controls > Edit touch layout: the pad over the game, outlined
  * and edited by touch or key (the pump's), with the clock stopped, and given
  * back as it was when Done or Cancel ends it. The menu this comes from still
@@ -4416,6 +4465,7 @@ void Platform_EditTouchLayout(void)
     TouchPad_SetMode(TOUCH_PAD_SHOW);
     if (!TouchPad_EditBegin()) return;
     touch_edit_open = 1;
+    touch_edit_mouse = 0;
     touch_edit_portrait = layout.win_h > layout.win_w;
     touch_edit_clock = Platform_ClockRate();
     if (touch_edit_clock) Platform_SetClockRate(0);
@@ -4475,27 +4525,3 @@ static void load_touch_layout(void)
         }
     }
 }
-void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int h, int rgb24)
-{
-    PresentCall call = {vram, {stride, x, y, w, h, rgb24, 0}, NULL, 0};
-    Memories_OnHostStack(present_on_host, &call);
-}
-int Platform_PresentPicture(const uint32_t *pixels, int stride, int x, int y, int w, int h, int at_scale)
-{
-    PresentCall call = {pixels, {stride, x, y, w, h, at_scale, 0}, NULL, 0};
-    Memories_OnHostStack(present_picture_on_host, &call);
-    return call.result;
-}
-int Platform_PresentWidePicture(int x, int y, int w, int h, int wide_w, int at_scale)
-{
-    PresentCall call = {NULL, {x, y, w, h, wide_w, at_scale, 0}, NULL, 0};
-    Memories_OnHostStack(present_wide_on_host, &call);
-    return call.result;
-}
-int Platform_StartAudio(void (*mix)(int16_t *, size_t))
-{
-    PresentCall call = {NULL, {0}, mix, 0};
-    Memories_OnHostStack(start_audio_on_host, &call);
-    return call.result;
-}
-#endif
