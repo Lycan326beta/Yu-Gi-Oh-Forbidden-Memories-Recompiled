@@ -6535,6 +6535,10 @@ adb install -r tmp/pc/android-x86/memories-x86.apk
   package is `org.yfmredecomp.game`; the activity is SDL's own
   `SDLActivity`. Our own Java is each `src/pc/platform/android/*.java`,
   compiled with SDL's.
+- **Icon.** `src/pc/platform/android/res`, which `aapt2` compiles into the APK.
+  `tools/pc/android/make_icon.py <picture>` makes its files from one square
+  picture, whose subject has to stay in the middle 60 percent: Android 8 and
+  later show the middle two thirds, cut to the phone's shape.
 - `--target android-armeabi-v7a` is refused: 32-bit ARM was removed.
 
 **The disc image.** On the first run the game finds no image and shows its
