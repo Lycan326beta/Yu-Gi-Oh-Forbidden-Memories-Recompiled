@@ -37,7 +37,20 @@ The matching build (`make match`, which needs the MIPS toolchain) is not
 needed: the retail addresses the link pins game variables to are in
 `config/pc/guest_addresses.txt`, which `build_game32.py` rewrites from the
 matching build's ELFs whenever they are present (commit it when it changes;
-a build from the file and one from the ELFs are byte-identical). The game's
+a build from the file and one from the ELFs are byte-identical). Upstream's
+matching build links one `.text` section that also holds the executable's
+data, so the code ends at its `text_TEXT_END` marker (0x800906E0): a name
+past it is data to pin, never a function to stub. Units upstream writes only
+for the MIPS build (the C polygon drivers that `asm_massage.py` rewrites) or
+for another region stay out of the host inventory
+(`build_config.NOT_HOST_UNITS`). A resident variable the port's native code
+names is pinned whatever its name (not only a `D_8` one), never a function.
+Names released SDKs lent code mods are lent for good
+(`config/pc/released_exports.txt`, [modding.md](modding.md), "Later
+releases"). Save states from before the sync are refused with a message
+(`state.c` VERSION 4, the translated backend's STATE_VERSION 0x00040041):
+the game's data moved.
+The game's
 executable, SLUS_014.11, is read out of the disc image
 (`src/pc/platform/game_files.c`); a path on the command line still names a
 separate copy.
@@ -371,7 +384,10 @@ two styles, **View > Touch controls > Style** (`touch_style`,
   disc from the boot package the game keeps in VRAM (`touch_pad_art.c`,
   `cards/disc_art.h`): the round Cross, Circle, Triangle and Square, START,
   the L1/L2/R1/R2 tabs and the boxed arrows (Left is Right's, turned
-  round); SELECT is set in the game's text font. A button let go is
+  round); SELECT is set in the game's text font. At Internal 2x and up
+  the same buttons are drawn as shapes, in their colors
+  (`touch_pad_large_art.c`), so they are sharp at any size; at the console's
+  resolution they are the disc's pixels. A button let go is
   see-through; held, it is solid and a little smaller. **MENU**, in the
   game's font under L2/L1 (the D-pad below it), opens the menu bar's first
   menu as it is touched (`TouchPad_TakeMenu`, taken in the event pump): the
@@ -418,6 +434,25 @@ Japanese buttons does not exchange, and a tap shorter than a frame counts
 once. Hidden, it draws nothing and takes no touch. `MEMORIES_SDL_SCRIPT`'s
 `tap:x:y`, `fdown:x:y` and `fup:x:y` put a finger there, which is how both
 layouts and the top row were checked in a window.
+
+**Edit touch layout** (View > Touch controls) moves and resizes the buttons
+over the game, which pauses under it (its clock stops, and comes back as it
+was). A finger on a button drags it, two pinch the selected one (the mouse's left
+button is a finger too), and a row
+placed where it covers the fewest buttons has **Done** (keep), **Cancel** (as it was when the
+edit began), **Reset** (this style and orientation's own layout), **-** and
+**+** (a step smaller or larger). Enter is Done, Escape or Android's Back is
+Cancel, R resets, + and - resize. Each button, style and orientation keeps
+one int (`TouchPad_LayoutWord`): 0 untouched, else 1 + cx (10 bits), cy (10
+bits) and size (9 bits), cx and cy the middle in thousandths of the window's
+width and height and the size a percent of the button's own (50 to 250). The
+D-pad is one piece, and the face buttons' too (what takes a touch grows with
+them); a place that another screen does not have is moved to the nearest one
+on it. The words are kept as named settings,
+`touch_<style>_<l|p>_<button>`, only for the ones set, read at the start and
+written at Done. The edit is of one orientation: the window losing its
+focus, being turned over or a menu opening ends it with Cancel.
+
 While a menu, a notice or a bar drawn over the picture is up, the pad
 steps aside (`TouchPad_Block`: it draws nothing, takes no touch and lets
 go of what it held), so their rows and buttons are the finger's; it is
@@ -1133,7 +1168,7 @@ include from outside the overlays, `src/game`, `src/psyq`, `src/types.h`,
 `src/port_ptr.h`, `src/pc/overlays/model_stale_locals.h` and the forced
 `src/pc/compat/pgxp_game.h`, computed from the includes, and the texture
 packing's sources `src/game/model_texture_upload.c` and
-`src/game/func_80059A50.c`, since the gaps after a header are labelled
+`src/game/model_scene_runtime.c` (`ModelTexture_PackPageClutCopy`), since the gaps after a header are labelled
 `unread` because of the fields it reads); the lines also record the check
 compiler's version, reported when another one runs, not a failure.
 `model_gate.py mod-migrate` gives each changed span word its label in the
@@ -1473,6 +1508,7 @@ under it:
 | `saves/*.mcr`, `*.mcd`, `*.gme`, `*.mcs`, ... | memory card files to import, renamed `*.imported` once imported (see "Saves") |
 | `states/slot1.state` ... | save states (`MEMORIES_STATE_DIR`) |
 | `screenshots/` | F12 and **File > Screenshot** (`MEMORIES_SCREENSHOT_DIR`) |
+| `exports/`, `imports/`, `backups/` | the saves transfer: an exported progress file, an import staged for the next start, and the progress an import replaced (**File > Export saves...** and **Import saves...**, "Moving your progress to another phone or PC" below) |
 | `mods/` | mods the player installed (`notes/modding.md`) |
 | `mods-folder.txt` | the path of a mods folder the player chose, read but never written to (`MEMORIES_MODS_FOLDER` names another for one run; `notes/modding.md`, "Your own mods folder") |
 | `mod-data/<id>/` | whatever a mod stores, the only place one may write |
@@ -1535,6 +1571,59 @@ folder access's notification on every launch and looks like ransomware to
 antivirus heuristics. Help > System info opens `system-info.txt` before it
 reads the facts, so what it shows answers the question when nothing had been
 saved yet.
+
+### Moving your progress to another phone or PC
+
+A player's progress is a handful of files in the user directory, which on a
+phone sits under `Android/data/<package>/files` -- a folder no file manager
+opens since Android 11. So the game moves it itself: **File > Export
+saves...** writes the saved progress as one file, and **File > Import
+saves...** takes one back. (`src/pc/saves/save_transfer.c` and its test
+`pc_save_transfer`.)
+
+The progress is what `paths.h` lists (`Paths_ProgressName`): the save slots
+`saves/slotNN.sav`, what they keep beside them (`cards/`, `packs/`,
+`duelists/`, `decks/`, `tower/`, one file per save or per slot token), the
+memory cards `memcard1.mcd` and `memcard2.mcd`, and each mod's
+`mod-data/<id>/` folder, which may hold progress of its own. Nothing else
+travels: not the settings, the controls, the save states, the screenshots,
+the disc image, the cache, or the mods themselves.
+
+The file is a `.yfmsaves` zip: `saves.txt`, a manifest (the format number,
+the mods applied, and each file's SHA-256 and size), and the files under
+`progress/`. A file may come from anywhere, so an import checks all of it
+before it touches anything: the hardened zip reader of the mods import (no
+name that leaves its folder, no link, sizes and CRCs), at most 2000 entries,
+64 MB unpacked and 16 MB a file, only the progress names (a mod-data id of
+letters, digits, `_` and `-`), and every checksum as the manifest says. A
+damaged slot travels as it is, as the slot menu shows it. The files are
+unpacked into `imports/staged/`, the question says which saves they are, and
+`imports/pending.txt` is written when the player agrees; nothing of the
+progress is changed yet.
+
+The next start applies it, before anything reads the saves: every progress
+name (the import's or not) moves to `backups/<stamp>/`, each staged one
+moves into place, and the marker goes last. It only rolls forward, so a
+crash or a power cut anywhere leaves either the old set (backed up) or the
+new one, never a mix: on the next start, a name still staged is the old one
+(backed up), and one no longer staged is in place already (never backed up
+again). A move the system refuses for rights (a folder another app made) is
+retried after `Paths_RenewFolder`, as a save's is. When the first move of all
+fails nothing was changed, and the import is dropped; when a later one does,
+the game starts, a notice says so, and the next start goes on. The three newest backup
+folders are kept, as are the three newest files in `exports/`.
+
+Only what is saved goes into an export: progress since the last save is not
+in the file, and the question says so. An import replaces the progress at
+the next start, so the game restarts when the player agrees. The notice after
+it says where the old progress is, and which of the file's mods are not on
+here (their cards are missing until they are).
+
+On Android an export is offered with **Share** (the system's share sheet,
+`ReportProvider` serving `exports/` only -- never `backups/` or `imports/`)
+and **Save to Downloads**; an import opens the system's document picker, and
+the file is copied into `imports/` on a thread of its own before it is read.
+On a desktop both are the system's file dialogs.
 
 ### Settings: the stored value and the one the game sees (`platform/settings.c`)
 
@@ -1638,10 +1727,10 @@ move, Enter activates, Esc closes (with no menu open it is Exit game, asking fir
 | Menu | Items |
 |---|---|
 | File | Save/load state, slots 1-4, screenshot, reload settings, confirm before quitting, exit |
-| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`), Reverb (`audio_reverb`, see [Reverb](#reverb)) |
+| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`), Reverb (`audio_reverb`, see [Reverb](#reverb)), Campaign music in Free Duel (`campaign_duel_music`: a duel from the Free Duel grid plays the opponent's campaign song, [notes/bgm-frontend-commands.md](bgm-frontend-commands.md#the-campaigns-duel-song-by-opponent)) |
 | Video | Window scale and Menu size submenus, window mode, scaling/aspect/filter/VSync choices |
 | View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
-| Game | Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Restart game |
+| Game | Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Skip the intro movie (`skip_intro`, as a mod's: the title at once, and no intro when it is left alone), Restart game |
 | Mods | opens the mods window, which lists every mod found in `mods/` beside the executable, in the player's mods folder if they chose one, and in the user directory (`notes/modding.md`) |
 | Debug | HUD levels, pause/step, frame and VRAM dumps |
 | Trace | Live frames, disc, SPU, input and state log-channel switches |
@@ -1874,7 +1963,7 @@ before a duel, is open, and says **Leave Build Deck first**
 writes it back over the save as it closes, so cards given meanwhile were
 neither listed nor kept. `MEMORIES_DEBUG_CHEST` waits for the same. The settings
 rows (LP, free spending, the CPU's hand) change nothing in the save and work
-at any time. Starting LP is 1 to 32767 (`cheat_life_points`,
+at any time. Starting LP is 1 to 65535 (`cheat_life_points`,
 `MEMORIES_CHEAT_LIFE_POINTS`; the menu offers 1000, 4000, 8000 and 9999); at
 the console's 8000 a mod's `limits` decide the start instead, and any other
 value comes first. Set StarChips and `MEMORIES_DEBUG_STARCHIPS` stop at the
@@ -2235,12 +2324,30 @@ settings that are off at their defaults:
 
 While every effect is at its default, the pass is not used, and the picture
 is drawn by the fixed-function quad exactly as before. The SDL_Render
-fallback (no OpenGL) has no pass, and neither has the OpenGL ES path
-(Android, below): where it does not run, Video > Color, CRT scanlines,
+fallback (no OpenGL) has no pass: there Video > Color, CRT scanlines,
 Reduce flashes and Sharp bilinear are dimmed with the reason beside them
-("not on Android yet", "needs OpenGL"), and xBR, the OpenGL picture's at
-2x and up there, says "needs Internal 2x" at 1x (`Menu_SetPresentPass`,
-from `use_gl`). On a phone (2400x1080) with Integer scaling, Internal 4x
+("needs desktop OpenGL", "needs OpenGL ES 3": `Menu_SetPresentPass`).
+
+**On OpenGL ES 3 (Android, below)** the same programs run in the context
+SDL's renderer draws in: `es_show_filtered` (`sdl.c`) flushes the renderer,
+clears the window and draws the picture into it through the pass, and the
+renderer then draws the menu over it. No texture or copy is added, and with
+every effect off nothing of it runs. The source is `es_shown`, or at
+Internal 1x the software GPU's pixels in a texture of its own, red and blue
+exchanged by its swizzle. A sampler object sets the filter, since SDL
+remembers the one it set on its texture. `present_pass.c` picks the profile
+when it starts (`PresentPass_InitCore`, `PresentPass_InitEs`): GLSL 1.20 and
+fixed function, 1.50 on macOS, 3.00 ES; the last two share a vertex buffer.
+The flash level is kept in `GL_RGB10_A2` there, the most bits ES 3.0 can
+draw into. xBR is not part of it: over the whole screen it took the A22 to
+21 frames a second, so at 1x its row says "needs Internal 2x", as before.
+Checked (2026-12-12), `MEMORIES_GLES=1` against desktop GL on Mesa, at 1x, 2x
+and 4x: at most 24 pixels of 691,200 differ by more than 2 levels; the same
+after `MEMORIES_TEST_GL_RESET`; over the full-duel replay the biggest rise
+in brightness is 0.42, and 0.26 with Reduce flashes, on both. On the A22
+every effect holds 60 frames a second at Internal 4x.
+
+On a phone (2400x1080) with Integer scaling, Internal 4x
 shows the 1280x960 picture pixel for pixel, so Filtering has nothing to
 filter there; at 1x and 2x, or with Fit to window, Smooth shows.
 
@@ -4355,9 +4462,9 @@ make its textures again without the other. (Wrapping the pass's own
 texture as an SDL texture does not work: SDL's `GLES2_CreateTexture`
 specifies the storage of a texture it is handed, which wipes it.) A
 repaint of the menu over a still frame shows the same texture again.
-`use_gl` stays 0 on this path: the desktop presenter and Video > Color
-(`present_pass.c`, fixed function) are desktop only; their menu rows are
-dimmed there ("Present pass" above). A device without
+`use_gl` stays 0 on this path: the desktop presenter is not used, and the
+effects of `present_pass.c` are drawn in the renderer's context ("Present
+pass" above). A device without
 ES 3 (or a failed context) gets the renderer SDL picks and the software
 picture, as before, and Video > HD text says "needs OpenGL ES 3".
 
@@ -4933,7 +5040,7 @@ had.
 Library opens: every card but the variants, in card order. A cell is then a
 card by `Cards_LibraryEntry(cell)`, and the grid's rows follow
 `Cards_LibraryEntryCount()` in place of the card count
-(`src/game/card_grid.h`). The grid's cursor (`Library_GetGridCursorCardId`),
+(`src/game/library.c`). The grid's cursor (`Library_GetGridCursorCardId`),
 its drawing (`Library_DrawCardGrid`), the panels past the disc's and the
 heading's total ask the same two functions, each in a `MEMORIES_PC` block; the
 retail branches are as they were. With the variants folded and no other card
@@ -4986,9 +5093,45 @@ an entry the row shows (the card itself at first); everything else is in
   variants): `Cards_RowScroll` is called each frame from the pane's input,
   waits (`ROW_PAUSE_START`), moves a letter every `ROW_STEP` frames, waits at
   the end and starts again, and each step makes the page's text boxes again
-  with the name's window from that letter;
+  with the name's window from that letter. Its place in the scroll (the card,
+  the letter, the frames waited) is in a save state (chunk `row-scroll`,
+  `Cards_RowScrollState`): a state saved while a name scrolled loads with the
+  same letter, where before it started over, and an older state without the
+  chunk loads with the scroll reset. The folded chest's row shows a picked
+  variant of an entry (build_deck_fold.c), which only L3/R3 change and the game
+  does not know: its picks are kept too (chunk `deck-fold`, with each
+  workspace's guest address and the next slot, since a slot follows the order
+  the game asks in), so a load shows the card that was on screen; without the
+  chunk a row shows the entry's head;
 - `BuildDeck_ReturnCardToChest` and `BuildDeck_TakeCardFromChest` set the
   entry's row again after every move.
+### Card finishes (foil)
+
+A card's `finish` (`glossy` or `royal`, notes/more-cards.md; `Cards_Finish`) puts
+a shimmer over the card in its big view. `src/pc/cards/card_foil.c` makes it as
+a list of gouraud quads (`CardFoil_Quads`: pure, the same quads for the same
+ticks, tested in `tests/pc/card_foil_test.c`), and `CardPreview_DrawDetailPanel` (the card's
+drawing, in its `MEMORIES_PC` blocks) submits them as `POLY_G4` packets of the
+projected case 4 with the additive semi-transparency rate (the packet attribute
+`0x50000000`, `0x04000000` more when the card turns in 3D). Nothing is drawn
+from a texture. They are submitted first among the card's pieces: the packet
+submitted last is drawn first, so the foil ends up over them all. The clock is
+`Platform_VBlankCount`, the card's colour word's red scales it (a card that
+fades out takes its foil with it), and the card's box and picture's window are
+the frame layout's and art's when a full-bleed style gives them, else retail's
+(140x192, and 102x96 at 19,50).
+
+- glossy: a 6x6 rainbow grid over the picture, and every 270 VBlanks two glints
+  (arms going right-then-down and down-then-right) run from the top-left corner
+  round the card's edge to the bottom-right, with another pair round the
+  picture's edge: a narrow bright band over a soft wide one, with a fading tail;
+- royal: a 6x8 grid of colours turning round the card's middle, and, for 170 of
+  every 260 VBlanks, the shards (a jittered 5x7 grid cut in triangles) that a
+  band running to the bottom-right lights in rainbow colours.
+
+The game's 32-bit build has no stack probe (the `_alloca` stub is an
+`outside_resident_image` one), so a game function's frame must stay under a page:
+the quads are a static buffer.
 
 ### Card passwords (View)
 
@@ -5287,7 +5430,10 @@ bit-identical. How (details in `src/pc/guest/state.h`):
   pack bought twice from one state, loaded in place in between, dealt
   other cards; a state without the chunk loads as before, with the seed
   left as it is), and the mods' own rand seed (chunk `mod-rng`, the one
-  sequence `mod_libc.c` gives every mod). A chunk whose layout changed is
+  sequence `mod_libc.c` gives every mod), the cards whose art went out last
+  (chunk `card-art-shown`), the Build Deck cursor row's scroll (chunk
+  `row-scroll`, cards.h) and the folded chest's picks (`deck-fold`,
+  build_deck_fold.h). A chunk whose layout changed is
   reported and skipped, leaving that subsystem as it is. Nothing native is
   stored by address; timers, the disc file, the window and the audio device
   belong to the process. The exception is text the port compiles (a
@@ -5418,7 +5564,7 @@ bit-identical. How (details in `src/pc/guest/state.h`):
 
 The port does not use memory cards for saving. Every load and save the game
 asks for goes through `MemCardDialog_Request` / `MemCardDialog_Poll`
-(`src/game/mem_card_dialog_runtime.c`); under `MEMORIES_PC` those hand the
+(`src/game/mem_card.c`); under `MEMORIES_PC` those hand the
 request to the save slot menu (`src/pc/saves/save_menu.c`) instead of the
 card dialog. The menu is drawn in the overlay (`debug/hud.c` calls
 `SaveMenu_Draw`), is driven by the game pad (Cross picks, Circle backs out,
@@ -5504,6 +5650,17 @@ copy's progress outside the traded card data. Each slot replacement is
 atomic, and when the second write fails the first slot is put back as it
 was, so the trade happens to both saves or to neither.
 
+**Deleting a save** (issue #581): in the Save game list, Triangle on a slot asks
+"Delete this save?", with No chosen. The slot marked (current) is refused, as
+it is the game in play, and an empty one only buzzes; a damaged one can go.
+The file is not erased: it is renamed to `saves/deleted/slotNN-<n>.sav`, `n`
+going up with every delete, and the 10 newest are kept, so a save deleted by
+mistake is put back by copying it to `saves/slotNN.sav`. What is kept
+under its token (`packs/`, `tower/`, its part of `cards/`) stays as long as the
+copy does (`SaveSlots_ProgressTokens`); a new save has a new token and reads
+none of it. An export of the saves takes `saves/deleted` along, and a
+replay deletes only its own copies, as it plays on folders of its own.
+
 The first time the saves are used, the save on each old memory card image
 (`memcard1.mcd`, `memcard2.mcd`) is copied into slot 1 and 2, never over a
 slot that is already there. `saves/.cards-imported` marks that done; a card
@@ -5513,7 +5670,7 @@ The first time the `saves` folder is created, the game's save
 (`BASLUS-01411-YUGIOH`) on `memcard1.mcd` and `memcard2.mcd` is copied into
 slots 1 and 2. The card images are only read. `pc_save_slots` tests the slot
 files and the import. `pc_save_menu` covers save/load/cancel, overwrite
-defaults, pair selection, trade validation and backup consistency. The
+and delete defaults, pair selection, trade validation and backup consistency. The
 menu's own state is a save-state chunk (`save-menu`), so a state taken with
 the menu open resumes in it; each poll supplies the current build's
 integrity callback, including after loading a state in a fresh process.
@@ -5636,7 +5793,7 @@ address is; say what was read and what was observed working, not just the
 name.
 
 Shared-source guards added for the host compiler (GCC 16):
-`src/game/graphics_frame.h` / `graphics_frame_buffer.h` / `main_init.c` (an
+`src/game/main.h` / `graphics_frame_buffer.h` (an
 array of incomplete type is declared after the layout instead),
 `src/psyq/stdarg.h` (compiler builtins), `src/psyq/inline_c.h` (native GTE
 macros). The build also defines `_LANGUAGE_C`/`LANGUAGE_C`, which the MIPS
@@ -5649,7 +5806,7 @@ conversions.
 python3 tools/pc/package.py        # dist/yfm-redecomp-<date>-<commit>-{windows.zip,windows-x64.zip,linux.tar.gz}
 ```
 
-Builds all three (32-bit Windows, 64-bit Windows, Linux), smoke tests each,
+Builds all four (Windows and Linux, 32-bit and 64-bit), smoke tests each,
 and packs each as a folder a player unpacks
 and runs: the executable, the shipped mods, the mod SDK, this build's symbol
 table, an empty `game/` for their own `.bin`, and `tools/pc/release/README.txt`.
@@ -6114,11 +6271,80 @@ drifted.
   default now packs all three); since M1 below it carries the code mods'
   x86_64-windows objects and the SDK, and `test_package.py` checks the
   x86-64 executable and that each archive's mods have their own target's
-  objects. The release workflow
-  (pc-release.yml) does not build it yet: its Windows job's later steps
-  (the FM Editor, VirusTotal) key on the runner being Windows, so a second
-  Windows entry would need them keyed on the system, and the 64-bit
-  libraries (`tmp/pc/win64-deps`) a cache of their own.
+  objects.
+
+### Shipping the 64-bit Windows game
+
+The release workflow now builds it beside the 32-bit one
+(`.github/workflows/pc-release.yml`, `notes/pc-release.md`):
+
+- **The package job** has a third matrix entry, `windows-x64`, on
+  `windows-2022`. It packs `-windows-x64.zip` through `package.py
+  windows-x64` (the same `--skip-smoke` as the others: a runner has no
+  disc), with a cache of its own for `tmp/pc/tools` (llvm-mingw, where
+  `fetch_tools` puts it) and `tmp/pc/win64-deps` (the same downloads built
+  for x86_64). Its SDK takes the Windows guest pass (`sdk-guest-ir`) and the
+  x86_64-windows export list from `sdk-exports-x64`'s artifact
+  (`tmp/sdk-exports/win64`). The FM Editor is built in the 32-bit Windows
+  entry only (it is one program for both games), and VirusTotal runs in
+  both, on each archive's own `memories-pc.exe`: same file name, another
+  program. Each job uploads only its own archive
+  (`yfm-redecomp-*-<system>.zip`), the editor's going with the 32-bit
+  Windows one.
+- **The 64-bit export job** (`sdk-exports-x64`) builds the game and then
+  runs the checks of it that need no disc: `check_x64_casts.py`,
+  `check_layouts.py --target x86_64-windows`, `test_object_loader.py
+  --target windows-x64` and `test_mods_lifecycle.py --target windows-x64`.
+  The PC workflow (`pc-build.yml`, `core-windows`) runs the two loader
+  tests too, with `build_win32_deps.py --arch x86_64` for their libraries.
+- **The draft release** takes every `yfm-redecomp-*` artifact
+  (`download-artifact` with a pattern and `merge-multiple`), so
+  `-windows-x64.zip` is attached beside `-windows.zip` with no change there.
+- **The two archives' top folders differ** (`yfm-redecomp-<version>` and
+  `-x64`), so unpacking one does not touch the other's folder. Copying one
+  into the other's mixes them (the files of the same name from the copy,
+  the rest from both), but a code mod's objects, named per width, just sit
+  side by side; what fails is the exe with the other width's `SDL3.dll`
+  (`0xc000007b`). Keep each in its own folder.
+
+### 64-bit Linux
+
+```sh
+python3 tools/pc/build_game32.py --target linux-x64   # tmp/pc/linux64/memories-pc
+python3 tools/pc/smoke.py --linux-x64                 # its pictures, mod loader and mods; needs a disc
+```
+
+The same model as the 64-bit Windows game: 4-byte stored pointers through
+`G32`, guest memory at the PlayStation's addresses, the x86-64 assembly (which
+has a System V half for this target) and the cooperative clock only. It needs
+clang 21 or later (GCC has no `__ptr32`; the build checks the compiler first)
+with `llvm-objcopy` and its siblings: the ones on PATH, or the official LLVM
+21.1.8 archive, 2 GB, fetched the first time.
+Its libraries are Debian 11's amd64 ones, fetched the first time into
+`tmp/pc/linux64-sysroot` with SDL3 built against them
+(`build_linux_sysroot.py --arch amd64`), as the 32-bit game's are. So it runs on
+other people's Linux: it asks only for glibc 2.29 or later and the system's
+`libGL.so.1`, and for no 32-bit library. Releases carry it as
+`-linux-x64.tar.gz` (`package.py linux-x64`).
+
+What differs from 64-bit Windows:
+
+- **Addresses.** The game's sections are at the 32-bit Linux game's fixed
+  addresses (0x01000000 and up) and the port's from 0x08000000. Code is
+  compiled `-fpie` and linked `-no-pie`: RIP-relative addresses reach guest
+  RAM at 0x80000000 from there, where the signed 32-bit ones of `-fno-pie` do
+  not (the link fails with "relocation truncated"). Code mods are compiled the
+  same way, for the same reason.
+- **Faults.** A null-pointer access of the game is moved to kernel RAM by
+  changing the register and running the one instruction with the trap flag
+  (`on_fault`, `on_step64` in `image.c`); the view of low RAM it goes to is
+  mapped with `MAP_32BIT`, since the address must fit a 4-byte pointer.
+- **Save states** name their system "Linux x64": they hold x86-64 stack
+  frames, so a 32-bit state does not load here, nor the other way round.
+- **Code mods** are `<library>.x86_64-linux.o`, built by
+  `build_mod.py` with the others. A code mod made before this target has no
+  such object: it stays off, with the reason beside it in Game > Mods. Data
+  mods and Lua scripts work as they are.
 
 **Mod SDK M1 (2026-10-05): code mods on 64-bit Windows.** A code mod is an
 object per target (`notes/modding.md`, "Code mods"): `build_mod.py` builds
@@ -6313,6 +6539,10 @@ adb install -r tmp/pc/android-x86/memories-x86.apk
   package is `org.yfmredecomp.game`; the activity is SDL's own
   `SDLActivity`. Our own Java is each `src/pc/platform/android/*.java`,
   compiled with SDL's.
+- **Icon.** `src/pc/platform/android/res`, which `aapt2` compiles into the APK.
+  `tools/pc/android/make_icon.py <picture>` makes its files from one square
+  picture, whose subject has to stay in the middle 60 percent: Android 8 and
+  later show the middle two thirds, cut to the phone's shape.
 - `--target android-armeabi-v7a` is refused: 32-bit ARM was removed.
 
 **The disc image.** On the first run the game finds no image and shows its
@@ -6322,7 +6552,10 @@ reaches (Downloads, an SD card, a cloud drive), with no adb and no root.
 Any document is offered (the system knows no type for a `.bin`); the chosen
 one is checked where it is (`SLUS_014.11` on a raw image, as `game_files.c`
 checks) before anything is copied, and a file that is not the disc gets the
-desktop's "Unable to use this ROM" and the welcome box again. A good image
+desktop's "Unable to use this ROM" and the welcome box again. Another
+region's disc is named in that refusal ("This is the European disc (English,
+SLES-03947). The game needs the USA disc, SLUS-01411."), by the executable in
+its ISO root (`GameFiles_OtherRegion`). A good image
 is copied into the app's external files folder, `game/rpg-yfm.bin` under
 `/sdcard/Android/data/org.yfmredecomp.game/files/`, since the right to read
 a picked document does not outlast the app, and is remembered as on the
@@ -6626,9 +6859,9 @@ launch, let it crash, remove the line, launch again; `adb shell ls
 - `src/pc/compat/android/`: `android_compat.h`, force-included in every
   native unit (below-API fallbacks, no system headers), and a header-only
   `fontconfig/fontconfig.h` answering the port's few fontconfig calls with
-  `/system/fonts`. `src/pc/render/gl_desktop_none.c` replaces
-  `present_pass.c`: desktop GL's fixed function does not exist in GLES and
-  is never reached there.
+  `/system/fonts`. `src/pc/render/gl_desktop_none.c` completes the link:
+  desktop GL's fixed function does not exist in GLES and is never reached
+  there.
 - In the SDL backend (`sdl.c`), under `SDL_PLATFORM_ANDROID`: Back closes
   a menu or answers a notice as Esc does, closes the deck slot screen, and
   otherwise asks "Quit the game?" with Quit, Menu (opens the first menu: the
@@ -6763,6 +6996,10 @@ untouched: with a mouse every path is the old one, pixel for pixel.
   be a plain `<mods>/<name>`, never a link ([Mod
   manager](mods-window.md)). Nothing in it is Android-specific code:
   `ModsWindow_SetImport` is what turns the button on.
+- **Moving your saves** File > Export saves... and Import saves... ("Moving
+  your progress to another phone or PC" above): an export is offered with
+  Share and Save to Downloads; an import's document is copied into
+  `imports/` on a thread of its own, checked, and applied by a restart.
 - **HD pack...** In the Mods panel's top bar, left of Save: downloads the
   latest release's HD pack (`yfm-redecomp-hd-mod-<tag>.zip`) from GitHub and
   installs it through the importer, off, as an import ([Mod
@@ -7021,8 +7258,7 @@ Paused on 2026-09-29 until the 64-bit (relocatable guest) work is done.
   Controls... are panels inside the window (above).
 - **Restart:** done through `Restart.java` (above); the crash monitor,
   which re-executes the program, stays off.
-- Video > Color (the present pass, desktop GL's fixed function) and no
-  update check. Internal 2x and 4x, HD text and PGXP are drawn by the GPU
+- No update check. Internal 2x and 4x, HD text and PGXP are drawn by the GPU
   on OpenGL ES 3 ("OpenGL ES 3 (Android)"); a phone without ES 3 keeps the
   software picture, which is slow above 1x.
 - Android TV: out of scope (no document picker there; M3's notes on the TV

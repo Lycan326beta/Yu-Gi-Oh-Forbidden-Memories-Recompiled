@@ -748,7 +748,8 @@ static int body(MenuCanvas *c, int w, int y)
         y = wrap(c, 0, y, w, line, DIM);
         y = wrap(c, 0, y, w, Mods_Directory(selected), DIM) + 16 * unit;
         y = wrap(c, 0, y, w,
-                 Mods_HasCode(selected) ? "Native code mod: runs game code from this author."
+                 Manifest_HasObject(Mods_Manifest(selected)) ? "Native code mod: runs game code from this author."
+                 : Mods_HasCode(selected) ? "Script mod: runs a Lua script, kept to what the game lends it."
                                         : "Content mod: assets, cards or data patches.",
                  DIM);
         if (Mods_Status(selected)[0])

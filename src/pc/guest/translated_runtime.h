@@ -46,7 +46,17 @@ void GuestRuntime_RegisterAllocation(void *host, size_t length);
 int GuestRuntime_TryRegisterAllocation(void *host, size_t length);
 unsigned GuestRuntime_RegionCount(void);
 const GuestRuntimeRegion *GuestRuntime_Region(unsigned index);
-int GuestRuntime_RegisterAllocationAt(void *host, size_t length, uint32_t guest);
+/* A heap block a state load puts back at its saved token, with the saved region's `identity`. */
+int GuestRuntime_RegisterAllocationAt(void *host, size_t length, uint32_t guest, uint64_t identity);
+/* A heap region's `identity` says which allocation it is: this process's number above, then a count, so that a block
+ * freed and another made at its token with its length are told apart (issue #590). */
+/* Whether a saved block is the live one at its token with its length. One another process saved is taken for a block
+ * this one made before its first load: every session makes the same ones as it starts. */
+int GuestRuntime_SameAllocation(uint64_t saved, uint64_t live);
+/* A state was loaded: the blocks made from here on are no session's first ones. */
+void GuestRuntime_StateLoaded(void);
+/* Registers again a block that gave its token up to a load's, as it was: -1 when the arena has no room. */
+int GuestRuntime_RegisterMoved(void *host, size_t length, uint64_t identity);
 int GuestRuntime_RegisterMapping(void *host, size_t length, uint32_t guest);
 /* A mapping a state load made where this process had none (translated_state_memory.c) is offered to the first
  * fixed-address map of the same guest address and length (translated_mman.c), which takes it with the state's bytes,

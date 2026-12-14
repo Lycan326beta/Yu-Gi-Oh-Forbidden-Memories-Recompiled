@@ -94,6 +94,14 @@
  *  30  draw_text_px, text_width_px: overlay text at any size in pixels; and, for text and pictures a mod makes
  *      itself inside the game's picture, the exported Menu_TextBitmap and TexturePack_BankImageFromRgba
  *      (notes/modding.md)
+ *  31  a variant of a card a mod added: a variant's "copy" is that card's identity, "mod-id:key"
+ *      (notes/more-cards.md); manifest only; no host layout or event change
+ *  32  a card's "finish" (notes/more-cards.md); manifest only; no host layout or event change
+ *  33  a frame style's own font for the card's name: "title" "font" and "font_size" in a "card_layout"
+ *      (notes/modding.md); manifest only; no host layout or event change
+ *  34  monster effects "battle_immunity" and "piercing", and a face-up effect's "conditions"
+ *      (notes/monster-effects.md); manifest only; no host layout or event change
+ *  35  loop_end in the audio table (notes/modding.md, "Audio"); no host layout or event change
  * A data mod declares its required version with min_api in mod.json. */
 #include "mod_types.h"
 
@@ -357,7 +365,7 @@ struct MemoriesModHost {
      * for polygons the game's own 140 KB frame buffer has no room for, or
      * NULL (none left this frame, or a build without one: then use the game's
      * buffer as before). Packets there link into the ordering tables like any
-     * other: sort into it by pointing the packet cursor D_800FE240 at it
+     * other: sort into it by pointing the packet cursor gGraphics_pPacketWorkCursor at it
      * around GsSortPoly and the like, and putting the cursor back after. Good
      * until the frame's list is drawn (DrawOTag): ask again each frame. */
     void *(*packet_area)(const MemoriesModHost *, size_t bytes);

@@ -27,7 +27,13 @@
 #include "pc/platform/loading.h"
 #include "pc/compat/fs.h"
 #include "game/card_constants.h"
-#include "game/duel_rank.h"
+
+/* The duel's rank scores, as game/duel_scene.h has them. That header's
+ * guest layouts assert 4-byte pointers, which a 64-bit build without G32
+ * (the tests') cannot give, so the three values are spelled here. */
+#define DUEL_RANK_SCORE_INITIAL 50
+#define DUEL_RANK_ADJUST_EXODIA_WIN 40
+#define DUEL_RANK_ADJUST_DECK_OUT_WIN (-40)
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -531,10 +537,10 @@ static int bonus_points(const char *mod, const char *where, const JsonValue *val
     *points = Json_Number(value, 0);
     /* As far as a 16-bit stat goes, not the 9999 cap: a mod's "limits" may
      * raise that, and the duel clamps the sum to whatever it is. */
-    if (Json_TypeOf(value) == JSON_NUMBER && *points >= -TABLES_LIMIT_STAT_MAX && *points <= TABLES_LIMIT_STAT_MAX)
+    if (Json_TypeOf(value) == JSON_NUMBER && *points >= -TABLES_LIMIT_BONUS_MAX && *points <= TABLES_LIMIT_BONUS_MAX)
         return 1;
-    Mods_Note(mod, "%s: a bonus is a whole number of points, -%d to %d", where, TABLES_LIMIT_STAT_MAX,
-              TABLES_LIMIT_STAT_MAX);
+    Mods_Note(mod, "%s: a bonus is a whole number of points, -%d to %d", where, TABLES_LIMIT_BONUS_MAX,
+              TABLES_LIMIT_BONUS_MAX);
     return 0;
 }
 
@@ -1676,10 +1682,10 @@ static void read_terrain_bonus(const char *mod, const JsonValue *table)
                 continue;
             }
             /* A 16-bit stat's range; "limits" decides the cap the sum meets. */
-            if (Json_TypeOf(member) != JSON_NUMBER || points < -TABLES_LIMIT_STAT_MAX ||
-                points > TABLES_LIMIT_STAT_MAX) {
+            if (Json_TypeOf(member) != JSON_NUMBER || points < -TABLES_LIMIT_BONUS_MAX ||
+                points > TABLES_LIMIT_BONUS_MAX) {
                 Mods_Note(mod, "%s \"%s\": a bonus is a whole number of points, -%d to %d", where, Json_Name(member),
-                          TABLES_LIMIT_STAT_MAX, TABLES_LIMIT_STAT_MAX);
+                          TABLES_LIMIT_BONUS_MAX, TABLES_LIMIT_BONUS_MAX);
                 continue;
             }
             terrain_bonus[terrain - 1][type] = (short)points;
@@ -2217,7 +2223,7 @@ int Tables_FreeDuelRecordCap(void)
 
 int Tables_TwoPlayerRecordCap(void)
 {
-    return limit_two_player_record ? limit_two_player_record : 9999;   /* func_800218F0 */
+    return limit_two_player_record ? limit_two_player_record : 9999;   /* DuelScene_UpdateResultRewards */
 }
 
 long Tables_Limit(const char *name)

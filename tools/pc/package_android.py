@@ -39,6 +39,8 @@ KEYSTORE = os.path.join(ROOT, "tmp", "pc", "android-deps", "debug.keystore")
 # ReportProvider, which hands the crash report to the app the player shares
 # it with (android_report.c).
 JAVA = os.path.join(ROOT, "src", "pc", "platform", "android")
+# The app's icon (tools/pc/android/make_icon.py).
+RESOURCES = os.path.join(JAVA, "res")
 DEBUG_DN = "CN=Android Debug, O=Android, C=US"
 # The alias of the release key when MEMORIES_ANDROID_KEY_ALIAS is unset.
 RELEASE_ALIAS = "yfm"
@@ -118,7 +120,7 @@ MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
          covers media files only unless the app keeps the old storage model, and
          the chosen mods folder's .json and .mod files are not media. Android 11
          and later ignore it (All files access does the work). -->
-    <application android:label="{LABEL}" android:hasCode="true" android:allowBackup="false"
+    <application android:label="{LABEL}" android:icon="@mipmap/icon" android:hasCode="true" android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:extractNativeLibs="true" android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
@@ -496,8 +498,10 @@ def package(build, abi, library, game, assets):
     with open(os.path.join(work, "AndroidManifest.xml"), "w", encoding="utf-8") as handle:
         handle.write(MANIFEST.replace("@VERSION_CODE@", str(code)).replace("@VERSION_NAME@", version_name)
                      .replace("@CONFIG_CHANGES@", CONFIG_CHANGES))
+    resources = os.path.join(work, "resources.zip")
+    run([tool(build_tools, "aapt2"), "compile", "--dir", RESOURCES, "-o", resources])
     unaligned = os.path.join(work, "unaligned.apk")
-    run([tool(build_tools, "aapt2"), "link", "-o", unaligned, "-I", android_jar, "--manifest",
+    run([tool(build_tools, "aapt2"), "link", "-o", unaligned, resources, "-I", android_jar, "--manifest",
          os.path.join(work, "AndroidManifest.xml"), "--min-sdk-version", str(build_android_deps.API),
          "--target-sdk-version", str(TARGET_SDK)])
     deps_lib = os.path.join(build_android_deps.OUT, abi, "lib")

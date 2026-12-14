@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <pthread.h>
 #include <sched.h>
 #ifdef _WIN32
@@ -91,6 +92,40 @@ static _Alignas(64) unsigned region_epoch = 1;
 #define OFFERED_MAPPINGS 64
 static struct { u32 guest; size_t length; } offered[OFFERED_MAPPINGS];
 static unsigned offered_count;
+/* The last heap region's identity (translated_runtime.h). Under registry_lock. */
+static uint64_t last_allocation;
+static uint64_t first_load; /* what it was at the first state load, or 0 */
+static uint64_t next_allocation(void)
+{
+    if (!last_allocation) {
+        struct timespec now = {0};
+        uint64_t mixed;
+        clock_gettime(CLOCK_REALTIME, &now);
+        mixed = ((uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec) ^ (uint64_t)getpid() << 40 ^
+                (uint64_t)(uintptr_t)&now;
+        mixed *= 0x9e3779b97f4a7c15u;
+        last_allocation = (mixed | (uint64_t)1 << 32) & ~(uint64_t)UINT32_MAX;
+    }
+    /* The count wraps without touching the process's number. */
+    last_allocation = (last_allocation & ~(uint64_t)UINT32_MAX) | (uint32_t)((uint32_t)last_allocation + 1u);
+    return last_allocation;
+}
+int GuestRuntime_SameAllocation(uint64_t saved, uint64_t live)
+{
+    int same;
+    pthread_mutex_lock(&registry_lock);
+    if (saved == live) same = 1;
+    else if (saved >> 32 == last_allocation >> 32 || live >> 32 != last_allocation >> 32) same = 0;
+    else same = !first_load || live <= first_load;
+    pthread_mutex_unlock(&registry_lock);
+    return same;
+}
+void GuestRuntime_StateLoaded(void)
+{
+    pthread_mutex_lock(&registry_lock);
+    if (!first_load) first_load = next_allocation();
+    pthread_mutex_unlock(&registry_lock);
+}
 static void invalidate_region_pages(void)
 {
     if (!++region_epoch) {
@@ -223,6 +258,7 @@ void GuestRuntime_Reset(void)
     automatic_cursor = AUTOMATIC_START;
     mod_globals = 0;
     offered_count = 0;
+    last_allocation = first_load = 0; /* another arena: its blocks are not the last one's */
 }
 int GuestRuntime_IsBound(void) { return GuestRuntime_ActiveMemory != NULL; }
 MemoriesMemory *GuestRuntime_Memory(void) { return GuestRuntime_ActiveMemory; }
@@ -499,12 +535,17 @@ void GuestRuntime_RegisterGlobal(void *host, size_t length, uint64_t identity, u
     }
     pthread_mutex_unlock(&registry_lock);
 }
+static void mark_allocation(int slot)
+{
+    regions[slot].flags |= MEMORIES_REGION_HEAP;
+    regions[slot].identity = next_allocation();
+}
 void GuestRuntime_RegisterAllocation(void *host, size_t length)
 {
     int slot;
     pthread_mutex_lock(&registry_lock);
     slot = register_automatic(host, length, 1);
-    if (slot >= 0) regions[slot].flags |= MEMORIES_REGION_HEAP;
+    if (slot >= 0) mark_allocation(slot);
     pthread_mutex_unlock(&registry_lock);
 }
 int GuestRuntime_TryRegisterAllocation(void *host, size_t length)
@@ -512,16 +553,31 @@ int GuestRuntime_TryRegisterAllocation(void *host, size_t length)
     int slot;
     pthread_mutex_lock(&registry_lock);
     slot = register_automatic(host, length, 0);
-    if (slot >= 0) regions[slot].flags |= MEMORIES_REGION_HEAP;
+    if (slot >= 0) mark_allocation(slot);
     pthread_mutex_unlock(&registry_lock);
     return slot == -1 ? -1 : 0;
 }
-int GuestRuntime_RegisterAllocationAt(void *host, size_t length, uint32_t guest)
+int GuestRuntime_RegisterMoved(void *host, size_t length, uint64_t identity)
+{
+    int slot;
+    pthread_mutex_lock(&registry_lock);
+    slot = register_automatic(host, length, 0);
+    if (slot >= 0) {
+        regions[slot].flags |= MEMORIES_REGION_HEAP;
+        regions[slot].identity = identity;
+    }
+    pthread_mutex_unlock(&registry_lock);
+    return slot < 0 ? -1 : 0;
+}
+int GuestRuntime_RegisterAllocationAt(void *host, size_t length, uint32_t guest, uint64_t identity)
 {
     int slot;
     pthread_mutex_lock(&registry_lock);
     slot = register_data(host, length, guest);
-    if (slot >= 0) regions[slot].flags = MEMORIES_REGION_HEAP;
+    if (slot >= 0) {
+        regions[slot].flags = MEMORIES_REGION_HEAP;
+        regions[slot].identity = identity;
+    }
     pthread_mutex_unlock(&registry_lock);
     return slot < 0 ? -1 : 0;
 }
@@ -642,7 +698,7 @@ void *GuestRuntime_ReallocRegistered(void *host, size_t length)
          * GCC 13's -Wuse-after-free cannot trace it to the freed block. */
         unregister_data((void *)key);
         slot = register_automatic(moved, length, 1);
-        if (slot >= 0) regions[slot].flags |= MEMORIES_REGION_HEAP;
+        if (slot >= 0) mark_allocation(slot);
     }
     pthread_mutex_unlock(&registry_lock);
     return moved;

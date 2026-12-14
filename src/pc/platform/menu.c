@@ -35,6 +35,8 @@
 #include "pc/debug/monitor.h"
 #include "pc/overlays/model_module_class.h"
 #include "pc/saves/deck_menu.h"
+#include "pc/saves/save_transfer.h"
+#include "game/mem_card.h"
 #include "pc/sdk/disc.h"
 #include "pc/text/language.h"
 #include "pc/debug/recorder.h"
@@ -110,6 +112,7 @@ enum {
     CHECK_HUD, CHECK_HUD_FULL, RADIO_STATE_SLOT, ACT_UNLOCK_FREE_DUELISTS, ACT_RESET_COLOR,
     ACT_CHECK_UPDATES, ACT_RELEASES, ACT_VERSION, ACT_SET_STARCHIPS, RADIO_LANGUAGE, ACT_SYSTEM_INFO, ACT_JUMP,
     ACT_RECORD_REPLAY, ACT_PLAY_REPLAY, ACT_STOP_REPLAY, ACT_RECORD_BOOT, ACT_REPLAY_REMOTE, ACT_MY_REPLAY,
+    ACT_EXPORT_SAVES, ACT_IMPORT_SAVES, ACT_EDIT_TOUCH,
     CHECK_TRACE = 300  /* value is a LogChannel */
 };
 
@@ -161,10 +164,14 @@ enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_
 #define VIDEO_ITEMS 15
 #endif
 /* Replays (notes/replays.md): File > Play replay... and Stop replay, Game > Record replay and Record replay from
- * boot..., and File > Replay (the replay remote's rows) on the desktop, File > My replays on Android (the app's own
- * replays, which no file manager there shows). */
-#define FILE_ITEMS 13
-#define GAME_ITEMS 13
+ * boot..., File > Replay (the replay remote's rows), and File > My replays on Android (the app's own
+ * replays, which no file manager there shows). Export saves... and Import saves...: save_transfer.h. */
+#ifdef __ANDROID__
+#define FILE_ITEMS 16 /* with My replays */
+#else
+#define FILE_ITEMS 15
+#endif
+#define GAME_ITEMS 14
 static Menu menus[MENU_COUNT] = {
     {"File", {{"Save state", "F5", ITEM_ACTION, ACT_SAVE_STATE, -1},
               {"Load state", "F7", ITEM_ACTION, ACT_LOAD_STATE, -1},
@@ -176,11 +183,12 @@ static Menu menus[MENU_COUNT] = {
               {"Stop replay", 0, ITEM_ACTION, ACT_STOP_REPLAY, -1, 0, ITEM_DISABLED},
 #ifdef __ANDROID__
               {"My replays", 0, ITEM_SUBMENU, 0, -1, SUB_MY_REPLAYS},
-#else
-              {"Replay", 0, ITEM_SUBMENU, 0, -1, SUB_REPLAY, ITEM_DISABLED},
 #endif
+              {"Replay", 0, ITEM_SUBMENU, 0, -1, SUB_REPLAY, ITEM_DISABLED},
               {"Screenshot", "F12", ITEM_ACTION, ACT_SCREENSHOT, -1, 0, ITEM_GROUP_BREAK},
-              {"Reload settings", 0, ITEM_ACTION, ACT_RELOAD_SETTINGS, -1},
+              {"Export saves...", 0, ITEM_ACTION, ACT_EXPORT_SAVES, -1, 0, ITEM_GROUP_BREAK},
+              {"Import saves...", 0, ITEM_ACTION, ACT_IMPORT_SAVES, -1},
+              {"Reload settings", 0, ITEM_ACTION, ACT_RELOAD_SETTINGS, -1, 0, ITEM_GROUP_BREAK},
               {"Confirm before quitting", 0, ITEM_CHECK, 0, SET_CONFIRM_QUIT, 0, ITEM_GROUP_BREAK},
               {"Exit", "Esc", ITEM_ACTION, ACT_EXIT, -1}}, FILE_ITEMS},
     {"Video", {{"Window scale", 0, ITEM_SUBMENU, 0, -1, SUB_SCALE},
@@ -209,7 +217,8 @@ static Menu menus[MENU_COUNT] = {
                {"Mute on focus loss", 0, ITEM_CHECK, 0, SET_MUTE_ON_FOCUS_LOSS},
                {"Console sound (Gaussian)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 0, ITEM_GROUP_BREAK},
                {"Sharper sound (cubic)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 1},
-               {"Reverb", 0, ITEM_CHECK, 0, SET_AUDIO_REVERB, 0, ITEM_GROUP_BREAK}}, 9},
+               {"Reverb", 0, ITEM_CHECK, 0, SET_AUDIO_REVERB, 0, ITEM_GROUP_BREAK},
+               {"Campaign music in Free Duel", 0, ITEM_CHECK, 0, SET_CAMPAIGN_DUEL_MUSIC}}, 10},
     /* Game speed scales the game clock (music keeps its tempo); the frame
      * rate is how many of those game frames reach the window. Tab holds 400%. */
     {"Game", {{"Controls...", 0, ITEM_ACTION, ACT_CONTROLS, -1},
@@ -220,6 +229,7 @@ static Menu menus[MENU_COUNT] = {
               {"Deck slots...", "F6", ITEM_ACTION, MENU_ITEM_DECKS, -1, 0, ITEM_GROUP_BREAK | ITEM_DISABLED},
               {"Use deck slots", 0, ITEM_CHECK, 0, SET_DECK_SLOTS},
               {"Browse cards with Up/Down", 0, ITEM_CHECK, 0, SET_CARD_BROWSE, 0, ITEM_GROUP_BREAK},
+              {"Skip the intro movie", 0, ITEM_CHECK, 0, SET_SKIP_INTRO},
               {"Cheats", 0, ITEM_SUBMENU, 0, -1, SUB_CHEATS, ITEM_GROUP_BREAK},
               {"Language", 0, ITEM_SUBMENU, 0, -1, SUB_LANGUAGE},
               {"Record replay", 0, ITEM_ACTION, ACT_RECORD_REPLAY, -1, 0, ITEM_GROUP_BREAK},
@@ -369,7 +379,8 @@ static Menu submenus[SUB_COUNT] = {
                         {"Opacity: style's own", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 0, ITEM_GROUP_BREAK},
                         {"Opacity 25%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 25},
                         {"Opacity 50%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 50},
-                        {"Opacity 75%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 75}}, 9},
+                        {"Opacity 75%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 75},
+                        {"Edit touch layout", 0, ITEM_ACTION, ACT_EDIT_TOUCH, -1, 0, ITEM_GROUP_BREAK}}, 10},
     /* Android (android.c, Android_ApplyScreenRotation): turned over with the
      * phone by its sensor, or only as the system's auto-rotate allows. */
     {"Screen rotation", {{"Turn with the phone", 0, ITEM_RADIO, 0, SET_SCREEN_ROTATION, 0},
@@ -1295,14 +1306,14 @@ static void set_reason(int id, const char *why)
     if (why || had) Menu_SetItemEnabled(id, !why);
 }
 
-/* The desktop presenter's effects (present_pass.c) are not run on the
- * OpenGL ES path (Android, sdl.c's es_picture) or by the SDL fallback.
+/* The effects (present_pass.c) need the desktop presenter or an OpenGL ES 3
+ * context (Android): the SDL fallback does not run them.
  * xBR is also the OpenGL picture pass's, on the textures, at Internal 2x
  * and up (gl_picture.c). */
 static void update_effect_items(int console, const char *no_picture)
 {
 #ifdef __ANDROID__
-    const char *why = present_pass ? NULL : "not on Android yet";
+    const char *why = present_pass ? NULL : "needs OpenGL ES 3";
 #else
     const char *why = present_pass ? NULL : "needs desktop OpenGL";
 #endif
@@ -1310,7 +1321,7 @@ static void update_effect_items(int console, const char *no_picture)
     set_reason(MENU_ITEM_CRT, why);
     set_reason(MENU_ITEM_FLASH, why);
     set_reason(MENU_ITEM_FILTER_SHARP, why);
-    set_reason(MENU_ITEM_XBR, present_pass ? NULL : !hd_picture ? no_picture : console ? "needs Internal 2x" : NULL);
+    set_reason(MENU_ITEM_XBR, present_pass == MENU_PRESENT_PASS_ALL ? NULL : !hd_picture ? no_picture : console ? "needs Internal 2x" : NULL);
 }
 
 /* HD text takes effect in the OpenGL pass at Internal 2x and up; the
@@ -1356,7 +1367,7 @@ void Menu_SetHdPicture(int on)
 
 void Menu_SetPresentPass(int on)
 {
-    present_pass = !!on;
+    present_pass = on;
     update_hd_items();
 }
 
@@ -1847,11 +1858,13 @@ static void tell_settings_error(void)
     Menu_ShowNotice("Settings not saved", error, ok, 1, 0, NULL);
 }
 
+static void update_saves(void);
 int Menu_TakeChanged(void)
 {
     int was;
     tell_settings_error();
     tell_scale_refused();
+    update_saves();
     was = changed;
     changed = 0;
     return was;
@@ -2336,15 +2349,18 @@ static void android_play_ask(const char *file, int received)
     play_replay_ask(file);
 }
 
-/* The file a notice's Share or Save to Downloads sends (a recording just saved, a row of My replays). */
+/* The file a notice's Share or Save to Downloads sends (a recording just saved, a row of My replays, an export of
+ * the saves), and whether it is the saves. */
 static char replay_offered[1100];
+static int offered_saves;
 
 static void share_replay(const char *file)
 {
     static const char *const ok[] = {"OK"};
     char why[600];
-    if (!Android_ShareFile(file, REPLAY_MIME, "YFM Re-Decomp replay", why, sizeof(why)))
-        Menu_ShowNotice("Replay not shared", why, ok, 1, 0, NULL);
+    if (!Android_ShareFile(file, offered_saves ? REPLAY_SAVE_MIME : REPLAY_MIME,
+                           offered_saves ? "YFM Re-Decomp saves" : "YFM Re-Decomp replay", why, sizeof(why)))
+        Menu_ShowNotice(offered_saves ? "Saves not shared" : "Replay not shared", why, ok, 1, 0, NULL);
 }
 
 static void save_replay(const char *file)
@@ -2352,7 +2368,8 @@ static void save_replay(const char *file)
     static const char *const ok[] = {"OK"};
     char why[600], saved[160], text[400];
     if (!Android_SaveToDownloads(file, REPLAY_SAVE_MIME, saved, sizeof(saved), why, sizeof(why))) {
-        Menu_ShowNotice("Replay not saved to Downloads", why, ok, 1, 0, NULL);
+        Menu_ShowNotice(offered_saves ? "Saves not saved to Downloads" : "Replay not saved to Downloads", why, ok, 1, 0,
+                        NULL);
         return;
     }
     snprintf(text, sizeof(text), "It is in your Downloads folder as %s.", saved);
@@ -2378,9 +2395,23 @@ static void show_saved(const char *file)
     static const char *const with_save[] = {"Share", "Save to Downloads", "OK"}, *const share_only[] = {"Share", "OK"};
     char text[300];
     int save = Android_DownloadsOffered();
+    offered_saves = 0;
     snprintf(replay_offered, sizeof(replay_offered), "%s", file);
     snprintf(text, sizeof(text), "Saved as %s. File > My replays has it.", base_name(file));
     Menu_ShowNotice("Replay saved", text, save ? with_save : share_only, save ? 3 : 2, save ? 2 : 1, saved_chosen);
+}
+
+/* "Saves exported": as "Replay saved"; `note` says what was left out, if anything was. */
+static void show_exported(const char *file, const char *note)
+{
+    static const char *const with_save[] = {"Share", "Save to Downloads", "OK"}, *const share_only[] = {"Share", "OK"};
+    char text[900];
+    int save = Android_DownloadsOffered();
+    offered_saves = 1;
+    snprintf(replay_offered, sizeof(replay_offered), "%s", file);
+    snprintf(text, sizeof(text), "Your progress is in %s. Send it to the other device, and use File > Import saves... "
+             "there.%s%s", base_name(file), note[0] ? " " : "", note);
+    Menu_ShowNotice("Saves exported", text, save ? with_save : share_only, save ? 3 : 2, 0, saved_chosen);
 }
 
 /* File > My replays: the list as the File menu last opened (replay_list.h), and its rows' labels. */
@@ -2438,6 +2469,7 @@ static void my_replay_ask(int index)
     char text[400];
     int save = Android_DownloadsOffered();
     if (index < 0 || index >= my_replay_count) return;
+    offered_saves = 0;
     snprintf(replay_offered, sizeof(replay_offered), "%s", my_replays[index].path);
     snprintf(text, sizeof(text), "%s%s, %lld KB, %s.", my_replays[index].name,
              my_replays[index].received ? " (received)" : "", (my_replays[index].size + 1023) / 1024,
@@ -2481,12 +2513,136 @@ static void update_copy(void)
 }
 #endif
 
+/* --- File > Export saves... and Import saves... (save_transfer.h) --- */
+
+static const char *const saves_ok[] = {"OK"};
+
+static void export_saves(const char *file)
+{
+    char why[600], ids[1000] = "", text[1500];
+    size_t used = 0;
+    int i;
+    for (i = 0; i < Mods_Count(); i++) {
+        const char *id = Mods_Id(i);
+        if (Mods_Active(i) && id && used + strlen(id) + 2 < sizeof(ids))
+            used += (size_t)snprintf(ids + used, sizeof(ids) - used, "%s%s", used ? " " : "", id);
+    }
+    if (!SaveTransfer_Export(Paths_UserDir(), file, ids, why, sizeof(why))) {
+        Menu_ShowNotice("Saves not exported", why, saves_ok, 1, 0, NULL);
+        return;
+    }
+#ifdef __ANDROID__
+    show_exported(file, why);
+    (void)text;
+#else
+    snprintf(text, sizeof(text), "Your progress is in %s.%s%s", file, why[0] ? " " : "", why);
+    Menu_ShowNotice("Saves exported", text, saves_ok, 1, 0, NULL);
+#endif
+}
+
+static void export_chosen(int button, int *quit)
+{
+    (void)quit;
+    if (button) return;
+#ifdef __ANDROID__
+    {
+        /* In the app's own folder, then Share or Save to Downloads, as a replay. */
+        char name[64], relative[80], file[1100];
+        SaveTransfer_NewName(name, sizeof(name));
+        snprintf(relative, sizeof(relative), "exports/%s", name);
+        if (!Paths_User(file, sizeof(file), relative)) export_saves(file);
+    }
+#else
+    Platform_ChooseSavesExport();
+#endif
+}
+
+static void import_confirmed(int button, int *quit)
+{
+    char why[600];
+    (void)quit;
+    if (button) {
+        SaveTransfer_Cancel(Paths_UserDir());
+        return;
+    }
+    if (!SaveTransfer_Commit(Paths_UserDir(), why, sizeof(why))) {
+        SaveTransfer_Cancel(Paths_UserDir());
+        Menu_ShowNotice("Saves not imported", why, saves_ok, 1, 0, NULL);
+        return;
+    }
+    Platform_RestartGame();
+    /* Still here: the restart did not start. */
+    Menu_ShowNotice("Import saves", "The game could not restart. Close it and open it again: the saves are imported then.",
+                    saves_ok, 1, 0, NULL);
+}
+
+static int save_sound(unsigned char *state) { return SaveData_ValidateIntegrity((SaveDataSeals *)state); }
+
+static void import_saves(const char *file)
+{
+    static const char *const buttons[] = {"Replace and restart", "Cancel"};
+    char why[600], holds[400], text[700];
+    int ok = SaveTransfer_Prepare(Paths_UserDir(), file, save_sound, holds, sizeof(holds), why, sizeof(why));
+#ifdef __ANDROID__
+    remove(file);   /* the copy the picker's document was read into */
+#endif
+    if (!ok) {
+        Menu_ShowNotice("Saves not imported", why, saves_ok, 1, 0, NULL);
+        return;
+    }
+    snprintf(text, sizeof(text),
+             "The file holds %s. Replace all your progress on this device with it? The game restarts, and unsaved "
+             "progress is lost. The saves you have now are kept in the backups folder.", holds);
+    Menu_ShowNotice("Import saves", text, buttons, 2, 1, import_confirmed);
+}
+
+/* The dialogs' answers, and what the start did with an import, once the menu can show it: asked each frame
+ * (Menu_TakeChanged), since the menu is drawn only when it changed. */
+static void update_saves(void)
+{
+    static int told;
+    char file[1200], why[600], text[sizeof(notice.text)], ids[1000];
+    if (!ready) return;
+#ifndef __ANDROID__
+    switch (Platform_ChosenSavesExport(file, sizeof(file), why, sizeof(why))) {
+    case 1: export_saves(file); break;
+    case -2: Menu_ShowNotice("Saves not exported", why, saves_ok, 1, 0, NULL); break;
+    default: break;
+    }
+#endif
+    switch (Platform_ChosenSavesImport(file, sizeof(file), why, sizeof(why))) {
+    case 1: import_saves(file); break;
+    case -2: Menu_ShowNotice("Saves not imported", why, saves_ok, 1, 0, NULL); break;
+    default: break;
+    }
+    if (told || notice.shown) return;
+    told = 1;
+    if (!SaveTransfer_TakeNotice(text, sizeof(text), ids, sizeof(ids))) return;
+    {
+        /* The file's mods that are not on here: their cards are missing until they are. */
+        char missing[300] = "", *id;
+        size_t used = 0;
+        for (id = strtok(ids, " "); id; id = strtok(NULL, " ")) {
+            int i, on = 0;
+            for (i = 0; i < Mods_Count() && !on; i++) on = Mods_Active(i) && Mods_Id(i) && !strcmp(Mods_Id(i), id);
+            if (!on && used + strlen(id) + 3 < sizeof(missing))
+                used += (size_t)snprintf(missing + used, sizeof(missing) - used, "%s%s", used ? ", " : "", id);
+        }
+        used = strlen(text);
+        if (missing[0])
+            snprintf(text + used, sizeof(text) - used,
+                     " They were made with mods that are not on here (%s): turn those on before you play, or their "
+                     "cards are missing.", missing);
+    }
+    Menu_ShowNotice("Import saves", text, saves_ok, 1, 0, NULL);
+}
+
 /* The replay rows as the recorder is, and its notices. */
 static void update_replay_items(void)
 {
     char title[64], text[sizeof(notice.text)];
     char chosen[1024];
-    int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), m, i;
+    int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), remote, m, i;
 #ifdef __ANDROID__
     static int file_open;
     /* My replays as the File menu opens (a directory read and each zip's directory: not at every draw). */
@@ -2495,9 +2651,8 @@ static void update_replay_items(void)
         if (file_open) update_my_replays();
     }
     update_copy();
-#else
-    int remote = ReplayRemote_On();
 #endif
+    remote = ReplayRemote_On();
     for (m = 0; m < MENU_COUNT; m++)
         for (i = 0; i < menus[m].count; i++) {
             Item *item = &menus[m].items[i];
@@ -2506,20 +2661,16 @@ static void update_replay_items(void)
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay ? ITEM_DISABLED : 0);
             } else if (item->id == ACT_STOP_REPLAY) {
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay ? 0 : ITEM_DISABLED);
-            } else if (item->id == ACT_RECORD_BOOT) {
+            } else if (item->id == ACT_RECORD_BOOT || item->id == ACT_EXPORT_SAVES || item->id == ACT_IMPORT_SAVES) {
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay || recording ? ITEM_DISABLED : 0);
-#ifndef __ANDROID__
             } else if (item->kind == ITEM_SUBMENU && item->value == SUB_REPLAY) {
                 item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
-#endif
             }
         }
-#ifndef __ANDROID__
     for (i = 0; i < submenus[SUB_REPLAY].count; i++) {
         Item *item = &submenus[SUB_REPLAY].items[i];
         item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
     }
-#endif
     if (!notice.shown && Recorder_TakeNotice(title, sizeof(title), text, sizeof(text))) {
         static const char *const ok[] = {"OK"};
 #ifdef __ANDROID__
@@ -2562,6 +2713,17 @@ static void activate(const Item *item, int *quit)
                         "are now.", buttons, 2, 1, record_boot_chosen);
         break;
     }
+    case ACT_EXPORT_SAVES: {
+        static const char *const buttons[] = {"Export", "Cancel"};
+        Menu_ShowNotice("Export saves",
+                        "Put all your saved progress in one file, to take it to another phone or PC? What you did since "
+                        "your last save in the game is not in it.", buttons, 2, 0, export_chosen);
+        break;
+    }
+    case ACT_IMPORT_SAVES:
+        /* It ends in a restart, as Play replay... does. */
+        if (!Tower_Guard(TOWER_GUARD_JUMP, 1, NULL, 0)) Platform_ChooseSavesImport();
+        break;
     case ACT_STOP_REPLAY: {
         static const char *const buttons[] = {"Back to the title", "Cancel"};
         Menu_ShowNotice("Stop replay", "Stop the replay and go back to the title? The game restarts.", buttons, 2, 0,
@@ -2570,11 +2732,13 @@ static void activate(const Item *item, int *quit)
     }
 #ifdef __ANDROID__
     case ACT_MY_REPLAY: my_replay_ask(item->value); break;
-#else
-    case ACT_REPLAY_REMOTE: ReplayRemote_Press(item->value, "File > Replay"); break;   /* as the pad's button: no host action */
 #endif
+    case ACT_REPLAY_REMOTE: ReplayRemote_Press(item->value, "File > Replay"); break;   /* as the pad's button: no host action */
     case ACT_MODS: Platform_OpenMods(); break;
     case ACT_CONTROLS: Platform_OpenControls(); break;
+    /* The pad itself, over the game: the menu closes, the game pauses under
+     * the edit, and Done or Cancel ends it (sdl.c). */
+    case ACT_EDIT_TOUCH: Platform_EditTouchLayout(); break;
     case ACT_SAVE_STATE: Memories_StateRequest(1, Platform_StateSlot()); break;
     case ACT_LOAD_STATE: Memories_StateRequest(2, Platform_StateSlot()); break;
     case ACT_SCREENSHOT: Platform_Screenshot(0); break;
