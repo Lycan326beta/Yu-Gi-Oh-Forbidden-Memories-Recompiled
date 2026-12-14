@@ -189,6 +189,35 @@ static void test_import(const char *directory)
     snprintf(path, sizeof(path), "%s/saves/card.gme.imported", directory);
     assert(!access(path, F_OK) && !remove(path));
 
+    /* One the player chose, anywhere and under any name: only read. Slot 8 is
+     * the one empty slot; the card holds a save that is in slot 6 already, a
+     * new one, and one too many. */
+    assert(!SaveSlots_Path(7, message, sizeof(message)) && !remove(message));
+    snprintf(path, sizeof(path), "%s/incoming.yfmsaves", directory);
+    memset(file, 0, sizeof(file));
+    write_bytes(path, file, 0x20000);
+    assert(SaveSlots_ImportCard(path, sound, message, sizeof(message)) == 0 && !message[0]);
+    memcpy(file + 0x2000, other, sizeof(other));
+    write_bytes(path, file, 0x20000);
+    assert(SaveSlots_ImportCard(path, sound, message, sizeof(message)) == 1);
+    assert(!strcmp(message, "The save in that file is already in slot 6."));
+    make_image(other, 0x5555, 2);
+    memcpy(file + 0x4000, other, sizeof(other));
+    make_image(other, 0x6666, 3);
+    memcpy(file + 0x6000, other, sizeof(other));
+    write_bytes(path, file, 0x20000);
+    assert(SaveSlots_ImportCard(path, sound, message, sizeof(message)) == 3);
+    assert(!strncmp(message, "Imported 1 of that file's saves, the first into slot 8;", 55));
+    SaveSlots_Scan(slots, sound);
+    assert(slots[7].status == SAVE_SLOT_USED && slots[7].duelist_code == 0x5555);
+    assert(SaveSlots_ImportCard(path, sound, message, sizeof(message)) == 3);
+    assert(!strncmp(message, "There is no empty slot for the save in that file.", 49));
+    assert(!SaveSlots_Path(2, message, sizeof(message)) && !remove(message));
+    assert(SaveSlots_ImportCard(path, sound, message, sizeof(message)) == 3);
+    assert(!strcmp(message, "Imported the save into slot 3. Choose LOAD on the title screen to play it."));
+    assert(!access(path, F_OK) && !remove(path));
+    assert(SaveSlots_ImportCard(path, sound, message, sizeof(message)) == -1 && !message[0]);
+
     for (i = 0; i < SAVE_SLOT_COUNT; i++) {
         assert(!SaveSlots_Path(i, path, sizeof(path)));
         remove(path);

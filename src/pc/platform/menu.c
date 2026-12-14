@@ -35,6 +35,8 @@
 #include "pc/debug/monitor.h"
 #include "pc/overlays/model_module_class.h"
 #include "pc/saves/deck_menu.h"
+#include "pc/saves/save_menu.h"
+#include "pc/saves/save_slots.h"
 #include "pc/saves/save_transfer.h"
 #include "game/mem_card.h"
 #include "pc/sdk/disc.h"
@@ -2578,14 +2580,40 @@ static void import_confirmed(int button, int *quit)
 
 static int save_sound(unsigned char *state) { return SaveData_ValidateIntegrity((SaveDataSeals *)state); }
 
+/* An emulator's memory card goes into empty slots at once: nothing the player has is replaced. Not under an open
+ * list of the saves, which would still show those slots as empty, nor in a replay, whose saves are its own. 1 when the
+ * file is not an export's (a zip) and the player was told what became of it. */
+static int import_card(const char *file)
+{
+    char magic[2] = "", text[300] = "";
+    FILE *card = fopen(file, "rb");
+    size_t had = card ? fread(magic, 1, sizeof(magic), card) : 0;
+    if (card) fclose(card);
+    if (!card || (had == 2 && magic[0] == 'P' && magic[1] == 'K')) return 0; /* save_transfer.h's, or its error */
+    if (SaveMenu_Active())
+        snprintf(text, sizeof(text), "Close the list of saves first, then import the file again.");
+    else if (Recorder_Recording() || Recorder_PlayingReplay())
+        snprintf(text, sizeof(text), "A replay is being recorded or played. Stop it first, then import the file again.");
+    else if (SaveSlots_ImportCard(file, save_sound, text, sizeof(text)) > 0) {
+        Menu_ShowNotice("Import saves", text, saves_ok, 1, 0, NULL);
+        return 1;
+    } else
+        snprintf(text, sizeof(text), "There is no save of this game in that file. It takes a .yfmsaves file (File > Export "
+                 "saves...) or a memory card file from an emulator (.mcr, .mcd, .srm, .gme, .mcs...), not a save state.");
+    Menu_ShowNotice("Saves not imported", text, saves_ok, 1, 0, NULL);
+    return 1;
+}
+
 static void import_saves(const char *file)
 {
     static const char *const buttons[] = {"Replace and restart", "Cancel"};
     char why[600], holds[400], text[700];
-    int ok = SaveTransfer_Prepare(Paths_UserDir(), file, save_sound, holds, sizeof(holds), why, sizeof(why));
+    int card = import_card(file);
+    int ok = !card && SaveTransfer_Prepare(Paths_UserDir(), file, save_sound, holds, sizeof(holds), why, sizeof(why));
 #ifdef __ANDROID__
     remove(file);   /* the copy the picker's document was read into */
 #endif
+    if (card) return;
     if (!ok) {
         Menu_ShowNotice("Saves not imported", why, saves_ok, 1, 0, NULL);
         return;
