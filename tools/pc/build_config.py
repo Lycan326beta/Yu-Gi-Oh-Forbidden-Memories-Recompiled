@@ -47,8 +47,8 @@ TARGETS = {
         "build": "tmp/pc/win64",
         "executable": "memories-pc.exe",
     },
-    # The 64-bit Linux game: a development target (notes/pc-build.md, "64-bit
-    # Linux"), not packaged. LP64 on x86-64 with the fixed guest addresses and
+    # The 64-bit Linux game (notes/pc-build.md, "64-bit Linux"), not packaged
+    # yet. LP64 on x86-64 with the fixed guest addresses and
     # G32 pointers, as windows-x64 is on LLP64: its assembly is the x86-64
     # one, written for both ABIs.
     "linux-x64": {

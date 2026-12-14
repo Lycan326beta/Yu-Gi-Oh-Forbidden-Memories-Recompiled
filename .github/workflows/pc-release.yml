@@ -28,10 +28,11 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-arm64'
     # Each archive's SDK carries every mod target's export list
     # (tools/pc/package.py): the arm64 game's from the android job, the
-    # 64-bit Windows game's from sdk-exports-x64, built from this commit; and
+    # 64-bit Windows game's from sdk-exports-x64, the 64-bit Linux game's from
+    # sdk-exports-linux-x64, built from this commit; and
     # the guest pass of its system (sdk-guest-ir), which build_mod.py runs the
     # Android object through.
-    needs: [android, sdk-exports-x64, sdk-guest-ir]
+    needs: [android, sdk-exports-x64, sdk-exports-linux-x64, sdk-guest-ir]
     strategy:
       fail-fast: false
       matrix:
@@ -45,15 +46,19 @@ jobs:
           # its exe has the same name, so the two must never share a folder.
           - system: windows-x64
             runner: windows-2022
+          # The 64-bit Linux game: -linux-x64.tar.gz, the same way.
+          - system: linux-x64
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       # Whether the repository has a VirusTotal key; the key itself is
       # handed only to the step that uses it.
       VT_ENABLED: ${{ secrets.VT_API_KEY != '' }}
-      # Whether the sdk-guest-ir job built this system's guest pass: the
-      # 64-bit Windows game is a Windows program, as the 32-bit one is.
-      GUEST_IR_BUILT: ${{ needs.sdk-guest-ir.outputs[format('built-{0}', matrix.system == 'windows-x64' && 'windows' || matrix.system)] }}
+      # Whether the sdk-guest-ir job built this system's guest pass: one per
+      # system, for its 32-bit and 64-bit games alike.
+      GUEST_IR_SYSTEM: ${{ startsWith(matrix.system, 'windows') && 'windows' || 'linux' }}
+      GUEST_IR_BUILT: ${{ needs.sdk-guest-ir.outputs[format('built-{0}', startsWith(matrix.system, 'windows') && 'windows' || 'linux')] }}
     defaults:
       run:
         shell: bash
@@ -64,7 +69,7 @@ jobs:
           python-version: '3.12'
       - name: Linux build tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-14 gcc-multilib clang lld cmake ninja-build libpng-dev xvfb xauth
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-14 gcc-multilib clang lld cmake ninja-build libpng-dev libxml2 xvfb xauth
       - name: Use GCC 14 for the game sources
         if: runner.os == 'Linux'
         run: |
@@ -72,7 +77,7 @@ jobs:
           ln -s /usr/bin/gcc-14 "$RUNNER_TEMP/pc-compiler/gcc"
           echo "$RUNNER_TEMP/pc-compiler" >> "$GITHUB_PATH"
       - name: Cache Linux dependencies
-        if: runner.os == 'Linux'
+        if: matrix.system == 'linux'
         uses: actions/cache@v4
         with:
           path: |
@@ -82,6 +87,31 @@ jobs:
             tmp/pc/sdl-m32-portable
             tmp/pc/llvm-mingw
           key: release-linux-${{ runner.os }}-${{ hashFiles('tools/pc/build_linux_sysroot.py', 'tools/pc/fetch_tools.py', 'tools/pc/build_win32_deps.py') }}
+      # clang 21 and LLVM's object tools for the 64-bit Linux game, from the
+      # official archive the android job's guest pass takes (the same cache):
+      # the runner's own clang is older. First on PATH.
+      - name: Cache LLVM for the 64-bit Linux game
+        if: matrix.system == 'linux-x64'
+        uses: actions/cache@v4
+        with:
+          path: tmp/pc/llvm-linux
+          key: release-llvm-linux-${{ hashFiles('tools/pc/linux_toolchain.json') }}
+      - name: LLVM on PATH
+        if: matrix.system == 'linux-x64'
+        run: >-
+          python -c "import json, os, sys; sys.path.insert(0, 'tools/pc'); import llvm_guest;
+          open(os.environ['GITHUB_PATH'], 'a').write(str(llvm_guest.linux_llvm(json.loads(llvm_guest.LINUX_CONFIG.read_text())['version']) / 'bin') + '\n')"
+      - name: Cache 64-bit Linux dependencies
+        if: matrix.system == 'linux-x64'
+        uses: actions/cache@v4
+        with:
+          path: |
+            tmp/pc/linux64-sysroot
+            tmp/pc/linux64-sysroot-downloads
+            tmp/pc/linux-sysroot-downloads
+            tmp/pc/sdl-source
+            tmp/pc/sdl-x64-portable
+          key: release-linux64-${{ runner.os }}-${{ hashFiles('tools/pc/build_linux_sysroot.py', 'tools/pc/fetch_tools.py') }}
       - name: Cache Windows dependencies
         if: runner.os == 'Windows'
         uses: actions/cache@v4
@@ -123,7 +153,7 @@ jobs:
           fi
       # Public runners never receive a game ROM. The regular PC workflow
       # runs the full adapter suite; this checks setup and the archives.
-      # Every SDK carries all three targets' export lists (package.py's
+      # Every SDK carries all four targets' export lists (package.py's
       # SDK_TARGETS): each entry downloads its own game's and the others', from
       # the jobs that built them (this one builds one target only).
       - uses: actions/download-artifact@v4
@@ -138,24 +168,27 @@ jobs:
         with:
           name: sdk-exports-x86_64-windows
           path: tmp/sdk-exports/win64
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-exports-x86_64-linux
+          path: tmp/sdk-exports/linux64
       # The guest pass of this system. The sdk-guest-ir job did not build one
       # only for a pull request that touches nothing it is made of while the
       # LLVM cache (filled by master) is cold: that run packs SDKs without
       # the pass (--no-guest-ir) and tests them as such. Any other run
       # without it stops here: a release never ships an SDK that cannot
       # build the Android object.
-      # The 64-bit Windows game takes the Windows pass: sdk-guest-ir builds one per
+      # A system's two archives take the same pass: sdk-guest-ir builds one per
       # system it runs on (linux, windows), not per archive.
       - uses: actions/download-artifact@v4
         if: env.GUEST_IR_BUILT == 'true'
         with:
-          name: sdk-guest-ir-${{ matrix.system == 'windows-x64' && 'windows' || matrix.system }}
+          name: sdk-guest-ir-${{ env.GUEST_IR_SYSTEM }}
           path: tmp/sdk-guest-ir
       - name: Guest pass for the SDK
         run: |
-          system="${{ matrix.system }}"; system="${system%-x64}"   # windows-x64 is a Windows program
           if [ "$GUEST_IR_BUILT" = true ]; then
-            echo "GUEST_IR_ARGS=--guest-ir tmp/sdk-guest-ir/memories-guest-ir${{ matrix.system != 'linux' && '.exe' || '' }}" >> "$GITHUB_ENV"
+            echo "GUEST_IR_ARGS=--guest-ir tmp/sdk-guest-ir/memories-guest-ir${{ startsWith(matrix.system, 'windows') && '.exe' || '' }}" >> "$GITHUB_ENV"
           elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             echo "::notice title=SDK guest pass::not built in this pull request (it touches none of its inputs and master's LLVM cache is cold): the SDKs are packed without it"
             echo "GUEST_IR_ARGS=--no-guest-ir" >> "$GITHUB_ENV"
@@ -167,7 +200,7 @@ jobs:
         run: >-
           python tools/pc/package.py "${{ matrix.system }}" --skip-smoke --version "$PACKAGE_VERSION"
           --exports-from tmp/sdk-exports/win32 --exports-from tmp/sdk-exports/android-arm64-v8a
-          --exports-from tmp/sdk-exports/win64 $GUEST_IR_ARGS
+          --exports-from tmp/sdk-exports/win64 --exports-from tmp/sdk-exports/linux64 $GUEST_IR_ARGS
       - name: Test archive structure
         run: python tools/pc/test_package.py --archives dist $([ "$GUEST_IR_ARGS" = --no-guest-ir ] && echo --no-guest-ir)
       # What a modder does with the SDK alone: unpack it and build a bundled
@@ -189,7 +222,7 @@ jobs:
       # The SDK just built against every release in tools/pc/mod_compat.txt:
       # a mod made with one of them must still load and run (no disc needed).
       - name: Mods from earlier releases
-        if: runner.os == 'Linux'
+        if: matrix.system == 'linux'
         run: python tools/pc/check_mod_abi.py
       # The FM Editor as one program (tools/pc/fm_editor/README.md), in an
       # archive of its own: it unpacks into the same folder as the game's,
@@ -284,7 +317,7 @@ jobs:
       # a program built on the runner would ask for Ubuntu 24.04's glibc.
       # The python image carries Tk, which PyInstaller bundles.
       - name: FM Editor (Linux)
-        if: runner.os == 'Linux'
+        if: matrix.system == 'linux'
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e PACKAGE_VERSION -e GITHUB_SHA -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" python:3.12-bullseye sh -ec '
             python -m pip install --root-user-action=ignore pyinstaller==6.18.0
@@ -306,10 +339,10 @@ jobs:
         if: matrix.system == 'windows'
         run: python tools/pc/test_editor_package.py "dist/fm-editor-$PACKAGE_VERSION-windows.zip" --version "$PACKAGE_VERSION"
       - name: Test shipped FM Editor (Linux)
-        if: runner.os == 'Linux'
+        if: matrix.system == 'linux'
         run: xvfb-run -a -s '-screen 0 1600x1000x24' python tools/pc/test_editor_package.py "dist/fm-editor-$PACKAGE_VERSION-linux.tar.gz" --version "$PACKAGE_VERSION"
       - name: ROM setup tests (Linux)
-        if: runner.os == 'Linux'
+        if: matrix.system == 'linux'
         run: |
           cmake -S . -B tmp/release-tests -DCMAKE_BUILD_TYPE=Release
           cmake --build tmp/release-tests --target memories_game_files_test memories_scratch_sweep_test
@@ -318,10 +351,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: yfm-redecomp-${{ matrix.system }}
-          # This job's game archive (the two Windows ones have distinct names,
+          # This job's game archive (a system's two have distinct names,
           # -windows.zip and -windows-x64.zip) and whatever FM Editor archive
-          # it made: the Windows editor in the 32-bit Windows job only, the
-          # Linux one in the Linux job (none in the 64-bit one).
+          # it made: each system's in its 32-bit job (none in the 64-bit ones).
           path: |
             dist/yfm-redecomp-*-${{ matrix.system }}.${{ startsWith(matrix.system, 'windows') && 'zip' || 'tar.gz' }}
             dist/fm-editor-*
@@ -664,6 +696,73 @@ jobs:
           path: |
             tmp/pc/win32/sdk/exports.i386.txt
             tmp/pc/win32/source
+          if-no-files-found: error
+          retention-days: 14
+
+  # The 64-bit Linux game, for its export list in every SDK (as the 64-bit
+  # Windows one above) and for its checks that need no disc: the mod loader and
+  # lifecycle tests in a 64-bit process, with its own code mods.
+  sdk-exports-linux-x64:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-arm64'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Linux build tools
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends cmake ninja-build libpng-dev libxml2   # the pinned lld loads it
+      # clang 21 and LLVM's object tools for the 64-bit Linux game, from the
+      # official archive the android job's guest pass takes (the same cache):
+      # the runner's own clang is older. First on PATH.
+      - name: Cache LLVM for the 64-bit Linux game
+        uses: actions/cache@v4
+        with:
+          path: tmp/pc/llvm-linux
+          key: release-llvm-linux-${{ hashFiles('tools/pc/linux_toolchain.json') }}
+      - name: LLVM on PATH
+        run: >-
+          python -c "import json, os, sys; sys.path.insert(0, 'tools/pc'); import llvm_guest;
+          open(os.environ['GITHUB_PATH'], 'a').write(str(llvm_guest.linux_llvm(json.loads(llvm_guest.LINUX_CONFIG.read_text())['version']) / 'bin') + '\n')"
+      - name: Cache 64-bit Linux dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            tmp/pc/linux64-sysroot
+            tmp/pc/linux64-sysroot-downloads
+            tmp/pc/linux-sysroot-downloads
+            tmp/pc/sdl-source
+            tmp/pc/sdl-x64-portable
+          key: release-linux64-${{ runner.os }}-${{ hashFiles('tools/pc/build_linux_sysroot.py', 'tools/pc/fetch_tools.py') }}
+      - name: Archive version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            echo "PACKAGE_VERSION=$REF_NAME" >> "$GITHUB_ENV"
+          else
+            echo "PACKAGE_VERSION=dev-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+          fi
+      # As package.py linux-x64 builds it, without the archive.
+      - name: Build the 64-bit Linux game
+        run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build_game32.py --target linux-x64 --backend sdl --release --build tmp/pc/linux64
+      - name: The 64-bit build's checks
+        run: |
+          python tools/pc/check_mod_exports.py tmp/pc/linux64/memories-pc
+          python tools/pc/test_object_loader.py --target linux-x64
+          python tools/pc/test_mods_lifecycle.py --target linux-x64
+      - name: Upload the x86_64-linux export list
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-exports-x86_64-linux
+          path: |
+            tmp/pc/linux64/sdk/exports.x86_64-linux.txt
+            tmp/pc/linux64/source
           if-no-files-found: error
           retention-days: 14
 

@@ -5806,7 +5806,7 @@ conversions.
 python3 tools/pc/package.py        # dist/yfm-redecomp-<date>-<commit>-{windows.zip,windows-x64.zip,linux.tar.gz}
 ```
 
-Builds all three (32-bit Windows, 64-bit Windows, Linux), smoke tests each,
+Builds all four (Windows and Linux, 32-bit and 64-bit), smoke tests each,
 and packs each as a folder a player unpacks
 and runs: the executable, the shipped mods, the mod SDK, this build's symbol
 table, an empty `game/` for their own `.bin`, and `tools/pc/release/README.txt`.
@@ -6307,10 +6307,9 @@ The release workflow now builds it beside the 32-bit one
   side by side; what fails is the exe with the other width's `SDL3.dll`
   (`0xc000007b`). Keep each in its own folder.
 
-### 64-bit Linux (a development target)
+### 64-bit Linux
 
 ```sh
-sudo apt install clang llvm libsdl3-dev libfreetype-dev libfontconfig-dev libpng-dev
 python3 tools/pc/build_game32.py --target linux-x64   # tmp/pc/linux64/memories-pc
 python3 tools/pc/smoke.py --linux-x64                 # its pictures, mod loader and mods; needs a disc
 ```
@@ -6318,10 +6317,15 @@ python3 tools/pc/smoke.py --linux-x64                 # its pictures, mod loader
 The same model as the 64-bit Windows game: 4-byte stored pointers through
 `G32`, guest memory at the PlayStation's addresses, the x86-64 assembly (which
 has a System V half for this target) and the cooperative clock only. It needs
-clang 21 or later (GCC has no `__ptr32`; the build checks the compiler first).
-It is not packaged: it links this machine's SDL3 and FreeType, so it runs where
-it was built. A release would need a 64-bit sysroot as
-`build_linux_sysroot.py` makes the 32-bit one.
+clang 21 or later (GCC has no `__ptr32`; the build checks the compiler first)
+with `llvm-objcopy` and its siblings: the ones on PATH, or the official LLVM
+21.1.8 archive, 2 GB, fetched the first time.
+Its libraries are Debian 11's amd64 ones, fetched the first time into
+`tmp/pc/linux64-sysroot` with SDL3 built against them
+(`build_linux_sysroot.py --arch amd64`), as the 32-bit game's are. So it runs on
+other people's Linux: it asks only for glibc 2.29 or later and the system's
+`libGL.so.1`, and for no 32-bit library. Releases carry it as
+`-linux-x64.tar.gz` (`package.py linux-x64`).
 
 What differs from 64-bit Windows:
 
@@ -6338,9 +6342,9 @@ What differs from 64-bit Windows:
 - **Save states** name their system "Linux x64": they hold x86-64 stack
   frames, so a 32-bit state does not load here, nor the other way round.
 - **Code mods** are `<library>.x86_64-linux.o`, built by
-  `build_mod.py --target x86_64-linux` (only when named: the SDK does not ship
-  this target). The release mods have no such object yet, so they are refused
-  with the reason; data mods and Lua scripts work.
+  `build_mod.py` with the others. A code mod made before this target has no
+  such object: it stays off, with the reason beside it in Game > Mods. Data
+  mods and Lua scripts work as they are.
 
 **Mod SDK M1 (2026-10-05): code mods on 64-bit Windows.** A code mod is an
 object per target (`notes/modding.md`, "Code mods"): `build_mod.py` builds
