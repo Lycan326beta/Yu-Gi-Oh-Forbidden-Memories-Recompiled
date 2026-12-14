@@ -4,6 +4,6 @@
 #include "../types.h"
 
 /* Address of a byte offset inside the 1 KB PSX data-cache scratchpad. */
-#define SCRATCH_ADDR(off) ((void *)((u8 *)0x1F800000 + (off)))
+#define SCRATCH_ADDR(off) ((void *)((u8 *)SCRATCHPAD_ADDR(0x1F800000) + (off)))
 
 #endif
