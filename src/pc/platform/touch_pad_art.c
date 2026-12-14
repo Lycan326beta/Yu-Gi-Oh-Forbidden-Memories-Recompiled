@@ -1,6 +1,7 @@
 /* The on-screen controller's pictures (touch_pad_art.h). */
 #include "touch_pad_art.h"
 #include "touch_pad.h"
+#include "touch_pad_large_art.h"
 #include "settings.h"
 #include "pc/cards/disc_art.h"
 #include "pc/text/overlay_text.h"
@@ -38,8 +39,14 @@ static const Cell letters[] = {{16, 36, 8, 12}, {32, 24, 8, 12}, {88, 24, 8, 12}
                                {24, 36, 8, 12}};
 static const Cell menu_letters[] = {{96, 24, 8, 12}, {32, 24, 8, 12}, {104, 24, 8, 12}, {32, 36, 8, 12}};
 
+/* What the drawn buttons are to the disc's, while the game's picture is drawn
+ * above the console's resolution (Video > Internal 2x and up): enough that a
+ * button is shrunk to its place on a phone, not enlarged. */
+enum { LARGE_SCALE = 8 };
+
 static struct {
     int state; /* 0 unread, 1 read, -1 not readable */
+    int large; /* the pictures are the drawn ones (touch_pad_large_art.h) */
     DiscArt button[TOUCH_BUTTONS], letter[sizeof(select_text) - 1], menu_letter[sizeof(menu_text) - 1];
 } art;
 
@@ -78,8 +85,31 @@ void TouchPadArt_Reset(void)
     art.state = 0;
 }
 
+/* The drawn pictures in place of the disc's (one that cannot be made, for
+ * memory, stays as it is). */
+static void take(DiscArt *picture, DiscArt *large)
+{
+    DiscArt_Free(picture);
+    *picture = *large;
+}
+
+static void large_art(void)
+{
+    DiscArt large;
+    int i;
+    for (i = 0; i < TOUCH_BUTTONS; i++)
+        if (art.button[i].pixels && TouchPadArt_LargeButton(&large, (TouchButton)i, LARGE_SCALE))
+            take(&art.button[i], &large);
+    for (i = 0; select_text[i]; i++)
+        if (TouchPadArt_LargeLetter(&large, select_text[i], LARGE_SCALE)) take(&art.letter[i], &large);
+    for (i = 0; menu_text[i]; i++)
+        if (TouchPadArt_LargeLetter(&large, menu_text[i], LARGE_SCALE)) take(&art.menu_letter[i], &large);
+}
+
 static int ready(void)
 {
+    int want = Settings_Get(SET_INTERNAL_SCALE) >= 2;
+    if (art.state > 0 && art.large != want) TouchPadArt_Reset(); /* the resolution was changed */
     if (!art.state) {
         if (!read_art()) {
             TouchPadArt_Reset();
@@ -87,6 +117,8 @@ static int ready(void)
             fprintf(stderr, "memories-pc: touch controls: the game's button pictures are not on this disc\n");
         } else {
             art.state = 1;
+            art.large = want;
+            if (want) large_art();
         }
         DiscArt_Reset(); /* the pictures are cut; the private VRAM is not needed again */
     }
@@ -117,23 +149,24 @@ static void draw(MenuCanvas *canvas, const DiscArt *picture, int x, int y, int w
         span(j, h, picture->height, &top, &bottom);
         for (i = 0; i < w; i++) {
             int left, right, sx, sy;
-            unsigned r = 0, g = 0, b = 0, opaque = 0, total = 0;
+            unsigned r = 0, g = 0, b = 0, alpha = 0, total = 0;
             if (x + i < 0 || x + i >= canvas->width) continue;
             span(mirror ? w - 1 - i : i, w, picture->width, &left, &right);
             for (sy = top; sy <= bottom; sy++) {
                 for (sx = left; sx <= right; sx++) {
                     uint32_t texel = picture->pixels[sy * picture->width + sx];
+                    unsigned solid = texel >> 24;
                     total++;
-                    if (!(texel >> 24)) continue;
-                    opaque++;
-                    r += texel >> 16 & 255;
-                    g += texel >> 8 & 255;
-                    b += texel & 255;
+                    if (!solid) continue;
+                    alpha += solid;
+                    r += (texel >> 16 & 255) * solid;
+                    g += (texel >> 8 & 255) * solid;
+                    b += (texel & 255) * solid;
                 }
             }
-            if (!opaque) continue;
-            OverlayText_Blend(canvas, x + i, y + j, (r / opaque) << 16 | (g / opaque) << 8 | b / opaque,
-                              opaque * opacity / total);
+            if (!alpha) continue;
+            OverlayText_Blend(canvas, x + i, y + j, (r / alpha) << 16 | (g / alpha) << 8 | b / alpha,
+                              alpha * opacity / (255 * total));
         }
     }
 }
