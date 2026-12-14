@@ -181,22 +181,27 @@ void TouchPadArt_DrawEdit(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
         if (!TouchPad_Rect((TouchButton)b, &bx, &by, &bw, &bh)) continue;
         thick = TouchPad_EditSelected((TouchButton)b) ? 3 : 1;
         frame(canvas, bx, by, bw, bh, thick, thick > 1 ? amber : white, 200);
+        thick++; /* a dark line outside it, for a white picture */
+        frame(canvas, bx - thick + 1, by - thick + 1, bw + 2 * thick - 2, bh + 2 * thick - 2, 1, dark, 200);
         grow(&x0, &y0, &x1, &y1, bx - thick, by - thick, bw + 2 * thick, bh + 2 * thick);
     }
     for (i = 0; i < TOUCH_EDIT_CONTROLS; i++) {
         int cx, cy, cw, ch;
+        const char *name = TouchPad_EditControlName((TouchEditControl)i);
         if (!TouchPad_EditControlRect((TouchEditControl)i, &cx, &cy, &cw, &ch)) continue;
         filled(canvas, cx, cy, cw, ch, dark, 230);
         frame(canvas, cx, cy, cw, ch, 2, white, 220);
         pixels = ch / 2 > 4 ? ch / 2 : 4;
-        OverlayText_Draw(canvas, cx + (cw - OverlayText_Width(TouchPad_EditControlName((TouchEditControl)i), pixels)) / 2,
-                         cy + ch / 2, cx + cw - 4, TouchPad_EditControlName((TouchEditControl)i), pixels, white);
+        while (pixels > 4 && OverlayText_Width(name, pixels) > cw * 9 / 10) pixels--; /* a wide font */
+        OverlayText_Draw(canvas, cx + (cw - OverlayText_Width(name, pixels)) / 2, cy + ch / 2, cx + cw, name, pixels,
+                         white);
         grow(&x0, &y0, &x1, &y1, cx - 2, cy - 2, cw + 4, ch + 4);
     }
     if (TouchPad_EditHint(&hint)) {
         int cx, cy, cw, ch, wide;
         TouchPad_EditControlRect(TOUCH_EDIT_DONE, &cx, &cy, &cw, &ch);
         pixels = ch * 2 / 5 > 4 ? ch * 2 / 5 : 4;
+        while (pixels > 4 && OverlayText_Width(hint, pixels) > canvas->width * 9 / 10) pixels--;
         wide = OverlayText_Width(hint, pixels);
         cx = (canvas->width - wide) / 2;
         cy += ch * 5 / 4;
