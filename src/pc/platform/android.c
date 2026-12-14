@@ -48,6 +48,7 @@
 #include "paths.h"
 #include "game_files.h"
 #include "mods_window.h"
+#include "pc/saves/save_slots.h"
 #include "pc/saves/save_transfer.h"
 #include "pc/guest/image.h"
 #include <SDL3/SDL.h>
@@ -856,22 +857,23 @@ int Platform_PickedModZip(char *why, size_t why_size)
  * opened through SDL, which attaches the thread to Java itself
  * (SDL_IOFromFile -> Android_JNI_GetEnv, detached when the thread ends), so
  * no call here needs the game thread's JNIEnv. It must start as a .zip does
- * and hold at most `most` bytes (`too_big` says so); `what` and `where` name
+ * and hold at most `most` bytes (`too_big` says so), or be of another kind
+ * and hold at most `most_other` (0: only a .zip is taken); `what` and `where` name
  * the copy and the folder in the reasons ("the .zip", "the mods folder").
  * *done grows by the bytes copied and *total_size is the provider's size
  * when it gives one (atomics, for the caller's progress), and a nonzero
  * *cancel stops it. `buffer` (`buffer_size` bytes) is the caller's own: two
  * copies may run at once. 1, or 0 with why and the copy removed. */
 static int fetch_document(const char *uri, const char *path, const char *folder, unsigned long long most,
-                          const char *too_big, const char *what, const char *where, unsigned char *buffer,
-                          size_t buffer_size, char *why, size_t why_size, unsigned *done, unsigned *total_size,
-                          const int *cancel)
+                          unsigned long long most_other, const char *too_big, const char *what, const char *where,
+                          unsigned char *buffer, size_t buffer_size, char *why, size_t why_size, unsigned *done,
+                          unsigned *total_size, const int *cancel)
 {
     SDL_IOStream *stream;
     FILE *out;
     Sint64 total = 0;
     size_t got;
-    int ok = 1;
+    int ok = 1, zip = 1;
     /* A provider's SecurityException (a read right lost with a restart, or
      * refused by the sender) is not caught by SDL and stays pending. */
     stream = SDL_IOFromFile(uri, "rb");
@@ -918,12 +920,15 @@ static int fetch_document(const char *uri, const char *path, const char *folder,
             break;
         }
         if (!total && (got < 4 || memcmp(buffer, "PK", 2) || (buffer[2] != 3 && buffer[2] != 5))) {
-            snprintf(why, why_size, "That file is not a .zip.");
-            ok = 0;
-            break;
+            zip = 0;
+            if (!most_other) {
+                snprintf(why, why_size, "That file is not a .zip.");
+                ok = 0;
+                break;
+            }
         }
         total += (Sint64)got;
-        if ((unsigned long long)total > most) {
+        if ((unsigned long long)total > (zip ? most : most_other)) {
             snprintf(why, why_size, "%s", too_big);
             ok = 0;
             break;
@@ -970,7 +975,7 @@ int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size, un
     Mods_ImportCleanup(folder); /* what an import cut short left */
     snprintf(too_big, sizeof(too_big), "That file is too large for a mod (more than %lu MB).",
              (unsigned long)(MODS_IMPORT_ZIP_BYTES >> 20) + 1);
-    return fetch_document(mod_pick.uri, path, folder, MODS_IMPORT_ZIP_BYTES, too_big, "the .zip", "the mods folder",
+    return fetch_document(mod_pick.uri, path, folder, MODS_IMPORT_ZIP_BYTES, 0, too_big, "the .zip", "the mods folder",
                           buffer, sizeof(buffer), why, why_size, done, total_size, cancel);
 }
 
@@ -1003,7 +1008,7 @@ static int SDLCALL receive_thread(void *unused)
     if ((slash = strrchr(folder, '/')) != NULL) *slash = '\0';
     snprintf(too_big, sizeof(too_big), "That file is too large for a replay (more than %lu MB).",
              (unsigned long)(REPLAY_RECEIVED_BYTES >> 20));
-    ok = fetch_document(receive.source, receive.partial, folder, REPLAY_RECEIVED_BYTES, too_big, "the replay",
+    ok = fetch_document(receive.source, receive.partial, folder, REPLAY_RECEIVED_BYTES, 0, too_big, "the replay",
                         "the game's replays folder", buffer, sizeof(buffer), receive.why, sizeof(receive.why),
                         &receive.done, &receive.total, &receive.cancel);
     if (ok && rename(receive.partial, receive.path)) {
@@ -1240,7 +1245,7 @@ static int SDLCALL saves_copy_thread(void *unused)
         snprintf(saves_copy.why, sizeof(saves_copy.why), "Could not make the imports folder.");
     else {
         snprintf(saves_copy.path, sizeof(saves_copy.path), "%s/incoming.yfmsaves", folder);
-        ok = fetch_document(saves_pick.uri, saves_copy.path, folder, SAVE_TRANSFER_BYTES,
+        ok = fetch_document(saves_pick.uri, saves_copy.path, folder, SAVE_TRANSFER_BYTES, SAVE_SLOT_CARD_MAX,
                             "That file is too large to be a saves file.", "the saves file", "the imports folder", buffer,
                             sizeof(buffer), saves_copy.why, sizeof(saves_copy.why), &saves_copy.done, &saves_copy.total,
                             &cancel);
@@ -1253,7 +1258,7 @@ static int saves_picking;
 void Platform_ChooseSavesImport(void)
 {
     /* Any document, as for a replay: what it holds is checked (save_transfer.h). */
-    static const SDL_DialogFileFilter filters[] = {{"Saves (.yfmsaves)", "*"}};
+    static const SDL_DialogFileFilter filters[] = {{"Saves and memory cards", "*"}};
     if (saves_picking || SDL_GetAtomicInt(&saves_copy.state) != RECEIVE_IDLE) return;
     saves_pick.result = 0;
     SDL_SetAtomicInt(&saves_pick.done, 0);

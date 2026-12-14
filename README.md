@@ -37,6 +37,7 @@ loads in the port. Copy the memory card file (`.mcr`, `.mcd`, `.srm`, `.gme`, `.
 port's `saves` folder: `Documents\My Games\YFM Re-Decomp\saves` on Windows,
 `~/.local/share/YFM Re-Decomp/saves` on Linux. Then pick **LOAD** on the title screen: the
 save is copied into an empty slot (the card file is renamed `.imported`) and you can load it.
+On a phone, use **File > Import saves...** and choose the memory card file; it works on a PC too.
 Emulator save states are not memory cards and cannot be imported; save in game first.
 
 ### HD pack

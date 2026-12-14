@@ -438,7 +438,7 @@ void Platform_SetSteppedAudio(int on);
  * file, -1 cancelled, -2 with why, 0 nothing (yet). Main thread. */
 void Platform_ChooseReplay(void);
 int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size);
-/* File > Import saves... and Export saves... (save_transfer.h). Import: the system's dialog for a file, answered
+/* File > Import saves... and Export saves... (save_transfer.h; Import takes a memory card file too, save_slots.h). Import: the system's dialog for a file, answered
  * once by Platform_ChosenSavesImport, asked each frame: 1 with a path to read (on Android the document copied to
  * imports/incoming.yfmsaves, on a thread), -2 with why, else 0 or -1. Export, on the desktop only (a phone's goes
  * to the share sheet): where to write it. */
