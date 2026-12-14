@@ -7,8 +7,9 @@
  * Game: the game's own button sprites, cut off the disc (disc_art.h) from
  * the boot package the game keeps in VRAM, where its screens take their
  * round Cross, Circle, Triangle and Square, START, the L1/L2/R1/R2 tabs and
- * the boxed arrows; SELECT is set in the game's text font. Nothing of the
- * game is kept in the repository.
+ * the boxed arrows; SELECT is set in the game's text font. At Internal 2x
+ * and up the same buttons are drawn as shapes instead, sharp at any size
+ * (touch_pad_large_art.h). Nothing of the game is kept in the repository.
  *
  * Simple (touch_pad_simple_art.c): one grey scale, frames and discs with a
  * light edge, the D-pad's solid arrows in a ring, the face buttons'

@@ -384,7 +384,10 @@ two styles, **View > Touch controls > Style** (`touch_style`,
   disc from the boot package the game keeps in VRAM (`touch_pad_art.c`,
   `cards/disc_art.h`): the round Cross, Circle, Triangle and Square, START,
   the L1/L2/R1/R2 tabs and the boxed arrows (Left is Right's, turned
-  round); SELECT is set in the game's text font. A button let go is
+  round); SELECT is set in the game's text font. At Internal 2x and up
+  the same buttons are drawn as shapes, in their colors
+  (`touch_pad_large_art.c`), so they are sharp at any size; at the console's
+  resolution they are the disc's pixels. A button let go is
   see-through; held, it is solid and a little smaller. **MENU**, in the
   game's font under L2/L1 (the D-pad below it), opens the menu bar's first
   menu as it is touched (`TouchPad_TakeMenu`, taken in the event pump): the
