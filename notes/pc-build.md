@@ -6304,10 +6304,10 @@ The release workflow now builds it beside the 32-bit one
   side by side; what fails is the exe with the other width's `SDL3.dll`
   (`0xc000007b`). Keep each in its own folder.
 
-### 64-bit Linux (a development target)
+### 64-bit Linux
 
 ```sh
-sudo apt install clang llvm libsdl3-dev libfreetype-dev libfontconfig-dev libpng-dev
+sudo apt install clang llvm   # clang 21 or later; the libraries are fetched
 python3 tools/pc/build_game32.py --target linux-x64   # tmp/pc/linux64/memories-pc
 python3 tools/pc/smoke.py --linux-x64                 # its pictures, mod loader and mods; needs a disc
 ```
@@ -6316,9 +6316,11 @@ The same model as the 64-bit Windows game: 4-byte stored pointers through
 `G32`, guest memory at the PlayStation's addresses, the x86-64 assembly (which
 has a System V half for this target) and the cooperative clock only. It needs
 clang 21 or later (GCC has no `__ptr32`; the build checks the compiler first).
-It is not packaged: it links this machine's SDL3 and FreeType, so it runs where
-it was built. A release would need a 64-bit sysroot as
-`build_linux_sysroot.py` makes the 32-bit one.
+Its libraries are Debian 11's amd64 ones, fetched the first time into
+`tmp/pc/linux64-sysroot` with SDL3 built against them
+(`build_linux_sysroot.py --arch amd64`), as the 32-bit game's are. So it runs on
+other people's Linux: it asks only for glibc 2.29 or later and the system's
+`libGL.so.1`, and for no 32-bit library. Releases do not carry it yet.
 
 What differs from 64-bit Windows:
 

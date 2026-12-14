@@ -100,7 +100,7 @@ TARGETS = ("i386", "x86_64-windows", "x86_64-linux", "aarch64", TRANSLATED)
 # What is built when no --target names one: the 32-bit games', the 64-bit
 # Windows game's and the Android app's. aarch64, the fixed-memory Android
 # game's (build_game32.py --android-memory fixed, not shipped), and
-# x86_64-linux, the 64-bit Linux game's (a development target, not shipped),
+# x86_64-linux, the 64-bit Linux game's (not shipped yet),
 # only when named.
 DEFAULT_TARGETS = ("i386", "x86_64-windows", TRANSLATED)
 # The game builds a target's names are checked against (--game overrides);

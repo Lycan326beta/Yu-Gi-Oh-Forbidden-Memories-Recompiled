@@ -27,15 +27,15 @@ linked at 0x40000000 without ASLR so that host code stays below 4 GB and
 within reach of the pinned guest addresses. Its default build directory is
 tmp/pc/win64.
 
---target linux-x64 is the native 64-bit Linux build (a development target,
-notes/pc-build.md, "64-bit Linux"): clang on x86-64 ELF, where __ptr32 is a
+--target linux-x64 is the native 64-bit Linux build (notes/pc-build.md,
+"64-bit Linux"): clang on x86-64 ELF, where __ptr32 is a
 Microsoft extension clang takes with -fms-extensions, so the game's stored
 pointers stay 4 bytes through G32 as on windows-x64 (the translated memory
 model, which needs no fixed address, is the other way and needs the LLVM
 guest pass; this one needs no change to the game's source). The image is
 linked -no-pie and laid out as the 32-bit Linux one, and guest memory is
-mapped at the PlayStation's addresses. Its libraries are this machine's (SDL3
-and FreeType from the system), the 32-bit sysroot not being usable for it.
+mapped at the PlayStation's addresses. Its libraries are Debian 11's, as the
+32-bit one's are (tools/pc/build_linux_sysroot.py --arch amd64).
 Its default build directory is tmp/pc/linux64.
 
 On Android (--target android-arm64-v8a: 64-bit ARM; android-x86 builds for
@@ -71,7 +71,7 @@ RELEASED_EXPORTS = "config/pc/released_exports.txt"   # names released SDKs lent
 # before argparse because the flags and tools below depend on it.
 TARGET = next((sys.argv[i + 1] for i, word in enumerate(sys.argv[:-1]) if word == "--target"),
               os.environ.get("MEMORIES_TARGET") or ("windows" if sys.platform == "win32" else "linux"))
-# linux-x64: the 64-bit Linux build (a development target, notes/pc-build.md, "64-bit Linux").
+# linux-x64: the 64-bit Linux build (notes/pc-build.md, "64-bit Linux").
 LINUX_X64 = TARGET == "linux-x64"
 X64 = TARGET == "windows-x64"
 # The x86-64 builds: both keep the game's stored pointers 4 bytes wide (G32).
@@ -123,12 +123,8 @@ PREFIX = "_" if WINDOWS and not X64 else ""  # C symbol names in the object file
 # executable then asks for glibc 2.29 rather than whatever is installed here,
 # and runs on other people's Linux as well. FreeType, fontconfig and libpng
 # are linked in. The one a developer runs is the one that is shared.
-# linux-x64 is a development target, not a portable one: its libraries are
-# the host's (its SDL3 too), a 64-bit sysroot being work of its own
-# (notes/pc-build.md, "64-bit Linux"), so it neither fetches the
-# 32-bit sysroot nor builds it here.
-PORTABLE = not WINDOWS and not ANDROID and not LINUX_X64
-if PORTABLE:
+LINUX = not WINDOWS and not ANDROID
+if LINUX:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import build_linux_sysroot
 if WINDOWS:
@@ -225,7 +221,7 @@ if ANDROID:
         CFLAGS = CFLAGS + ["-ffp-contract=off"]
         NATIVE_CFLAGS = NATIVE_CFLAGS + ["-ffp-contract=off"]
 if LINUX_X64:
-    # The 64-bit Linux build (a development target). clang, not gcc: __ptr32
+    # The 64-bit Linux build. clang, not gcc: __ptr32
     # is a Microsoft extension that clang takes on x86-64 ELF with
     # -fms-extensions (GCC has no __ptr32 at all). The 32-bit model's -m32
     # goes, and -msse2 -mfpmath=sse (FLOAT_MATH) with it: x86-64 has SSE2 for
@@ -251,15 +247,15 @@ if A64:
 FLOAT_MATH = [] if WINDOWS or ANDROID or LINUX_X64 else ["-msse2", "-mfpmath=sse"]
 CFLAGS = CFLAGS + BRANCH_THUNKS + FLOAT_MATH
 NATIVE_CFLAGS = NATIVE_CFLAGS + BRANCH_THUNKS + FLOAT_MATH
-if PORTABLE:
-    SYSROOT_COMPILE, SYSROOT_LINK = build_linux_sysroot.flags()
+if LINUX:
+    LINUX_ARCH = build_linux_sysroot.ARCHES["amd64" if LINUX_X64 else "i386"]
+    SYSROOT_COMPILE, SYSROOT_LINK = build_linux_sysroot.flags(LINUX_ARCH)
     CFLAGS = CFLAGS + SYSROOT_COMPILE
     NATIVE_CFLAGS = [f for f in NATIVE_CFLAGS if f != "-I/usr/include/freetype2"] + SYSROOT_COMPILE + [
-        "-I" + os.path.join(build_linux_sysroot.SYSROOT, "usr/include/freetype2")]
+        "-I" + os.path.join(LINUX_ARCH.sysroot, "usr/include/freetype2")]
 # Window backends (src/pc/platform): SDL3 when its 32-bit static build exists
 # (see notes/pc-build.md), else X11. --backend or MEMORIES_BACKEND picks.
-# linux-x64 links the host's SDL3 instead (link_linux).
-SDL_BUILD = "tmp/pc/sdl-m32-portable"   # build_linux_sysroot.py
+SDL_BUILD = "tmp/pc/sdl-x64-portable" if LINUX_X64 else "tmp/pc/sdl-m32-portable"   # build_linux_sysroot.py
 SDL_SOURCE = "tmp/pc/sdl-source/SDL3-3.4.16"
 ANDROID_BACKEND = ["src/pc/render/gl_desktop_none.c"]
 # Android's libmain.so is only a loader (src/pc/platform/android_loader.c)
@@ -1210,8 +1206,9 @@ def check_x64_compiler(build):
     os.makedirs(build, exist_ok=True)
     exe = f"{build}/x64_compiler_gate.exe"
     for level in ("-O0", "-O2"):
-        low = ["-no-pie", "-fuse-ld=lld"] if LINUX_X64 else ["-Wl,--disable-dynamicbase", "-Wl,--disable-high-entropy-va"]
-        result = build_process.run([CC, *X64_FLAGS, "-DMEMORIES_PC", "-Isrc", level, "-Wl,--image-base=0x40000000", *low,
+        low = ["-no-pie", "-Wl,-Ttext-segment=0x40000000"] if LINUX_X64 else \
+            ["-Wl,--image-base=0x40000000", "-Wl,--disable-dynamicbase", "-Wl,--disable-high-entropy-va"]
+        result = build_process.run([CC, *X64_FLAGS, "-DMEMORIES_PC", "-Isrc", level, *low,
                                     X64_GATE, "-o", exe])
         if result.returncode:
             sys.exit(f"{CC} ({version}) cannot build the 64-bit game:\n{result.stderr}")
@@ -1232,32 +1229,28 @@ def check_x64_compiler(build):
         handle.write(version + "\n")
 
 def link_linux(options, output, fixed, objects):
-    """The Linux executable: the 32-bit one (gcc -m32 against the Debian 11
-    sysroot) or linux-x64 (clang, this machine's linker and libraries).
+    """The Linux executable against its Debian 11 sysroot: the 32-bit one
+    with gcc, linux-x64 with clang.
 
-    Mods bind through mod_exports.o, so nothing needs -rdynamic. In the 32-bit
-    one FreeType, fontconfig and libpng are linked in, so the player needs no
-    copies of them: only libc and the GL driver (or X11 and ALSA for the x11
-    backend), which come with the system.
+    Mods bind through mod_exports.o, so nothing needs -rdynamic. FreeType,
+    fontconfig and libpng are linked in, so the player needs no copies of
+    them: only libc and the GL driver (or X11 and ALSA for the x11 backend),
+    which come with the system.
 
     linux-x64 is laid out as the 32-bit one: the game's own sections at
     their fixed addresses and the port's from 0x08000000 (x86-64's default,
     0x00400000, would run into them). -no-pie, since the game keeps native
     function addresses in 4-byte guest slots and a PIE could load above
     4 GB."""
-    sections = [f"-Wl,--section-start={name}=0x{address:08X}" for name, address in sorted(fixed.items())]
+    start = [CC, "-Wl,-Ttext-segment=0x08000000"] if LINUX_X64 else [CC, "-m32"]
     fonts = ["-Wl,-Bstatic", "-lfontconfig", "-lfreetype", "-lpng16", "-lbrotlidec", "-lbrotlicommon", "-lbz2",
              "-lexpat", "-luuid", "-lz", "-Wl,-Bdynamic"]
-    if not LINUX_X64:
-        system = ["-ldl", "-lpthread", "-lrt", *SYSROOT_LINK]   # glibc < 2.34 keeps timers in librt
-        libraries = ["-lm", f"{SDL_BUILD}/libSDL3.a", *fonts, "-lGL", *system]
-        run(["gcc", "-m32", "-no-pie", "-o", output, *build_linux_sysroot.startfiles(), *sections, *objects,
-             *(libraries if options.backend == "sdl" else ["-lm", *fonts, "-lX11", "-lXext", "-lasound", *system]),
-             *build_linux_sysroot.endfiles()])
-        return
-    libraries = ["-lfontconfig", "-lfreetype", "-lpng16", "-lz", "-lm", "-ldl", "-lpthread"]
-    libraries += ["-lSDL3", "-lGL"] if options.backend == "sdl" else ["-lX11", "-lXext", "-lasound"]
-    run([CC, "-no-pie", "-o", output, "-Wl,-Ttext-segment=0x08000000", *sections, *objects, *libraries])
+    system = ["-ldl", "-lpthread", "-lrt", *SYSROOT_LINK]   # glibc < 2.34 keeps timers in librt
+    libraries = ["-lm", f"{SDL_BUILD}/libSDL3.a", *fonts, "-lGL", *system]
+    run([*start, "-no-pie", "-o", output, *build_linux_sysroot.startfiles(LINUX_ARCH),
+         *[f"-Wl,--section-start={name}=0x{address:08X}" for name, address in sorted(fixed.items())], *objects,
+         *(libraries if options.backend == "sdl" else ["-lm", *fonts, "-lX11", "-lXext", "-lasound", *system]),
+         *build_linux_sysroot.endfiles(LINUX_ARCH)])
 
 
 def main():
@@ -1314,19 +1307,16 @@ def main():
         if X64:
             os.chdir(ROOT)
             check_x64_compiler(options.build)
-    elif PORTABLE:
+    elif LINUX:
+        if not shutil.which(CC):
+            sys.exit(f"{CC} is not on PATH" + (" (clang 21 or later is the linux-x64 compiler)" if LINUX_X64 else ""))
+        os.chdir(ROOT)
+        if LINUX_X64:
+            check_x64_compiler(options.build)
         # The Debian libraries and SDL3, fetched and built the first time.
-        build_linux_sysroot.main()
+        build_linux_sysroot.prepare(LINUX_ARCH)
         if options.backend == "sdl":
             NATIVE_CFLAGS.extend([f"-I{SDL_SOURCE}/include", f"-I{SDL_BUILD}/include-revision"])
-    if LINUX_X64:
-        # A development target: this machine's own libraries, not a sysroot.
-        if not shutil.which(CC):
-            sys.exit(f"{CC} is not on PATH (clang 21 or later is the linux-x64 compiler)")
-        os.chdir(ROOT)
-        check_x64_compiler(options.build)
-        if options.backend == "sdl" and not os.path.exists("/usr/include/SDL3/SDL.h"):
-            sys.exit("SDL3's headers are not installed (/usr/include/SDL3/SDL.h): install libsdl3-dev")
     os.chdir(ROOT)
     os.makedirs(options.build + "/obj", exist_ok=True)
     if A64:

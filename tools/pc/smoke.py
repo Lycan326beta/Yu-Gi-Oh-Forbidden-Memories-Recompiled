@@ -6,7 +6,7 @@ portable PC CTests.
     python tools/pc/smoke.py                          # the Linux game (needs a disc)
     python tools/pc/smoke.py --windows                 # the 32-bit Windows game, under Wine off Windows
     python tools/pc/smoke.py --windows-x64             # the 64-bit Windows game, the same way
-    python tools/pc/smoke.py --linux-x64               # the 64-bit Linux game (a development target)
+    python tools/pc/smoke.py --linux-x64               # the 64-bit Linux game
     python tools/pc/smoke.py --executable tmp/pc/win64/memories-pc.exe
 
 Either Windows game runs only where it is built (tmp/pc/win32 or
