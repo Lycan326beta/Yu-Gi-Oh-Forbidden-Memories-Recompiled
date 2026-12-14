@@ -98,6 +98,9 @@ LUA_SOURCES = {
     for path in (*(ROOT / "src/pc/third_party/lua").glob("*.c"), *(ROOT / "src/pc/mods").glob("lua_*.c"))
 }
 
+# Its names are not lent to code mods (nor its headers, build_game32.py write_sdk): once lent, they could never change.
+LUA_NAME = re.compile(r"lua(open|i|[A-Z])?_|MemoriesLua")
+
 
 BACKENDS = {
     "sdl": [

@@ -23,6 +23,7 @@ import subprocess
 from pathlib import Path
 
 from build_config import (
+    LUA_NAME,
     LUA_SOURCES,
     NOT_LENT_TO_MODS,
     GATED_MODULES,
@@ -663,6 +664,7 @@ def generate_mod_exports(
         name: name
         for name in public_symbols
         if not name.startswith(("GuestRuntime_RegisterUnit_", "Memories_Unhooked_")) and name not in NOT_LENT_TO_MODS
+        and not LUA_NAME.match(name)
     }
     exports.update(
         {alias: target for alias, target in aliases.items() if target in linked_defs}

@@ -44,8 +44,8 @@ sections cannot be placed at chosen addresses (as on Windows). The APK is packag
 package_android.py) with the SDK's build tools; notes/pc-build.md, "Android"."""
 import argparse, concurrent.futures, csv, filecmp, glob, hashlib, json, os, pathlib, re, shutil, struct, subprocess, sys
 import build_process
-from build_config import (BACKENDS, GATED_MODULES, MODULE_CONFIG, MODULES, SOURCE_ADDRESSED_MODULES, TARGETS,
-                          NOT_LENT_TO_MODS, game_sources, native_sources, newest_input)
+from build_config import (BACKENDS, GATED_MODULES, LUA_NAME, MODULE_CONFIG, MODULES, SOURCE_ADDRESSED_MODULES,
+                          TARGETS, NOT_LENT_TO_MODS, game_sources, native_sources, newest_input)
 import model_gate
 import model_gate_port
 import pe_layout
@@ -632,7 +632,7 @@ def write_mod_exports(build, names, aliases):
     identifier = lambda name: (name[:1].isalpha() or name[:1] == "_") and all(c.isalnum() or c == "_" for c in name)
     table = {name: name for name in names
              if identifier(name) and name not in HOST_LIBC and name not in NOT_LENT_TO_MODS and name != "main"
-             and not name.startswith(MOD_INTERNALS + ("__",))}
+             and not name.startswith(MOD_INTERNALS + ("__",)) and not LUA_NAME.match(name)}
     table.update((name, target) for name, target in aliases.items() if target in table)
     with open(f"{build}/mod_exports.c", "w") as handle:
         handle.write('#include "pc/mods/exports.h"\n')
@@ -937,6 +937,8 @@ def write_sdk(build, target="i386"):
             continue   # the Android build's own stand-ins for system headers, not the game's
         if relative == os.path.join("pc", "audio", "fifo.h"):
             continue   # the host's audio FIFO (threads, nanosleep): it needs a system libc, which a mod's has not
+        if relative.startswith((os.path.join("pc", "third_party", "lua"), os.path.join("pc", "mods", "lua_"))):
+            continue   # the game's Lua, for script mods
         if relative.startswith(os.path.join("pc", "mods", "sdk")):
             relative = os.path.join("libc", os.path.relpath(header, "src/pc/mods/sdk"))
         copy_if_changed(header, os.path.join(sdk, "include", relative))

@@ -276,9 +276,9 @@ static void callback_lookup(void)
     clear();
     script("main.lua",
            "keep = {}\n"
-           "pcall(function() while true do keep[#keep + 1] = {} end end)\n");
+           "assert(not pcall(function() while true do keep[#keep + 1] = {} end end))\n");
     lua = start(128u << 10);
-    assert(run(lua) && MemoriesLua_Bytes(lua) > (120u << 10)); /* it filled its memory and went on */
+    assert(run(lua)); /* it filled its memory and went on */
     assert(MemoriesLua_Call(lua, "frame", MEMORIES_LUA_CALLBACK_BUDGET) && !disabled(lua));
     MemoriesLua_Free(lua);
     for (limit = 64; limit < 64u << 10; limit += 509) MemoriesLua_Free(MemoriesLua_New(&host, limit));
