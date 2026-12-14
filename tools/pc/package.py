@@ -119,6 +119,33 @@ off, with "needs a 64-bit build of this mod" beside it in Game > Mods: play
 it with the 32-bit game, or ask its author for the 64-bit build.
 
 """
+# What it adds after the introduction, before "Getting started": which of the
+# two Windows archives this is, and what does not cross between them (they
+# share one user folder, so the rest does).
+X64_INTRO = """Two Windows games
+-----------------
+
+This is the 64-bit Windows game: the archive whose name ends in
+-windows-x64.zip, which unpacks into a folder whose name ends in -x64.
+The 32-bit game (-windows.zip) runs on 32-bit and 64-bit Windows alike;
+take it if this one does not start.
+
+Keep each in its own folder. A memories-pc.exe beside the other game's
+SDL3.dll does not start ("The application was unable to start correctly
+(0xc000007b)"): unpack the archive again into a new folder.
+
+Both keep their files in the same user folder (Your files, below):
+settings, memory-card saves and your mods are shared, not one set per
+game. What does not cross between them:
+  - Save states (F5/F7): a state holds the game's memory as one build laid
+    it out, so the other game refuses it by name ("was saved by the 32-bit
+    game, and this one is 64-bit"). Keep an in-game save (a memory card
+    save) before switching: it is the game's own data, not the build's.
+  - Replays that start from a save state: the same. Replays recorded from
+    boot play on both.
+  - Code mods without a 64-bit object (Mods, below).
+
+"""
 GAME_README = """Start memories-pc and choose your own ROM in the welcome screen.
 Alternatively, put your raw image of Forbidden Memories (USA, SLUS-01411)
 here: the .bin file of a .bin/.cue pair. Any file name ending in .bin will do.
@@ -159,7 +186,8 @@ def build(system, label, skip_smoke=False):
               ("(no disc required)" if skip_smoke else "(the smoke test runs desktop games only)"))
         return
     smoke = [sys.executable, "tools/pc/smoke.py"]
-    smoke += ["--windows"] if system == "windows" else ["--executable", os.path.join(BUILDS[system][0], BUILDS[system][1])]
+    smoke += (["--windows-x64"] if system == "windows-x64" else ["--windows"] if system == "windows"
+              else ["--executable", os.path.join(BUILDS[system][0], BUILDS[system][1])])
     if subprocess.run(smoke, cwd=ROOT).returncode:
         sys.exit(f"package: the {system} build failed its smoke test; nothing was packed")
 
@@ -436,9 +464,12 @@ def stage(system, label, exports=None, guest_ir=None):
     if system == "windows-x64":
         with open(os.path.join(folder, "README.txt"), encoding="utf-8") as handle:
             text = handle.read()
+        at = text.index("Getting started")
+        text = text[:at] + X64_INTRO + text[at:]
         at = text.index("To install someone else's mod")
+        text = text[:at] + X64_MODS + text[at:]
         with open(os.path.join(folder, "README.txt"), "w", encoding="utf-8") as handle:
-            handle.write(text[:at] + X64_MODS + text[at:])
+            handle.write(text)
     shutil.copy2(os.path.join(ROOT, "LICENSE"), folder)
     with open(os.path.join(folder, "game", "README.txt"), "w", newline="\r\n" if system.startswith("windows") else "\n") as handle:
         handle.write(GAME_README)

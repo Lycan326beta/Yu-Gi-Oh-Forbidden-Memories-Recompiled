@@ -6249,11 +6249,41 @@ drifted.
   default now packs all three); since M1 below it carries the code mods'
   x86_64-windows objects and the SDK, and `test_package.py` checks the
   x86-64 executable and that each archive's mods have their own target's
-  objects. The release workflow
-  (pc-release.yml) does not build it yet: its Windows job's later steps
-  (the FM Editor, VirusTotal) key on the runner being Windows, so a second
-  Windows entry would need them keyed on the system, and the 64-bit
-  libraries (`tmp/pc/win64-deps`) a cache of their own.
+  objects.
+
+### Shipping the 64-bit Windows game
+
+The release workflow now builds it beside the 32-bit one
+(`.github/workflows/pc-release.yml`, `notes/pc-release.md`):
+
+- **The package job** has a third matrix entry, `windows-x64`, on
+  `windows-2022`. It packs `-windows-x64.zip` through `package.py
+  windows-x64` (the same `--skip-smoke` as the others: a runner has no
+  disc), with a cache of its own for `tmp/pc/tools` (llvm-mingw, where
+  `fetch_tools` puts it) and `tmp/pc/win64-deps` (the same downloads built
+  for x86_64). Its SDK takes the Windows guest pass (`sdk-guest-ir`) and the
+  x86_64-windows export list from `sdk-exports-x64`'s artifact
+  (`tmp/sdk-exports/win64`). The FM Editor is built in the 32-bit Windows
+  entry only (it is one program for both games), and VirusTotal runs in
+  both, on each archive's own `memories-pc.exe`: same file name, another
+  program. Each job uploads only its own archive
+  (`yfm-redecomp-*-<system>.zip`), the editor's going with the 32-bit
+  Windows one.
+- **The 64-bit export job** (`sdk-exports-x64`) builds the game and then
+  runs the checks of it that need no disc: `check_x64_casts.py`,
+  `check_layouts.py --target x86_64-windows`, `test_object_loader.py
+  --target windows-x64` and `test_mods_lifecycle.py --target windows-x64`.
+  The PC workflow (`pc-build.yml`, `core-windows`) runs the two loader
+  tests too, with `build_win32_deps.py --arch x86_64` for their libraries.
+- **The draft release** takes every `yfm-redecomp-*` artifact
+  (`download-artifact` with a pattern and `merge-multiple`), so
+  `-windows-x64.zip` is attached beside `-windows.zip` with no change there.
+- **The two archives' top folders differ** (`yfm-redecomp-<version>` and
+  `-x64`), so unpacking one does not touch the other's folder. Copying one
+  into the other's mixes them (the files of the same name from the copy,
+  the rest from both), but a code mod's objects, named per width, just sit
+  side by side; what fails is the exe with the other width's `SDL3.dll`
+  (`0xc000007b`). Keep each in its own folder.
 
 **Mod SDK M1 (2026-10-05): code mods on 64-bit Windows.** A code mod is an
 object per target (`notes/modding.md`, "Code mods"): `build_mod.py` builds

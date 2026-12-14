@@ -259,7 +259,8 @@ int main(int argc, char **argv)
     assert(scratch_dir(root, sizeof(root), "memories-overlay"));
     make_dir("mods");
     make_dir("mods/overlay");
-    install(argv[1], "mods/overlay/overlay.o");
+    /* The name of this game's object: the 64-bit Windows one has its own. */
+    install(argv[1], sizeof(void *) == 8 ? "mods/overlay/overlay.x86_64-windows.o" : "mods/overlay/overlay.o");
     write_text("mods/overlay/mod.json", "{\"id\":\"overlay\",\"library\":\"overlay\",\"enabled\":true}");
     snprintf(path, sizeof(path), "%s/mods", root);
     setenv("MEMORIES_MODS_DIR", path, 1);

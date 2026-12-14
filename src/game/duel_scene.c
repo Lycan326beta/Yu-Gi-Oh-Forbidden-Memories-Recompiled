@@ -3567,13 +3567,13 @@ void DuelScene_UpdateExodiaResult(void)
         obj->position.s.x = -0x40;
         obj->field_2C.slide.frames = 0x10;
         obj->update_state = 1;
-        obj->update = (DisplayObjectCallback)fnv;
+        obj->update = (DisplayObjectCallback)(u32)fnv;
         obj->position.target.y = obj->xy.h.y;
         obj = gDuel_pLifePointsPanel;
         obj->position.target.x = 0x180;
         obj->field_2C.slide.frames = 0x10;
         obj->update_state = 1;
-        obj->update = (DisplayObjectCallback)fnv;
+        obj->update = (DisplayObjectCallback)(u32)fnv;
         obj->position.target.y = obj->xy.h.y;
         rec = gDuelHand_aSlots;
         /* The constant switch enters the slot loop at its case label, so
@@ -3594,12 +3594,12 @@ void DuelScene_UpdateExodiaResult(void)
                 /* Integer sum: retail adds the base last (addu $3,$3,$11);
                    anim + poses, &poses[anim] and pose += anim all give
                    addu $3,$11,$3. */
-                pose = (DuelExodiaCardPose *)(anim * sizeof(DuelExodiaCardPose) + (u32)poses);
+                pose = (DuelExodiaCardPose *)(anim * (u32)sizeof(DuelExodiaCardPose) + (u32)poses);
                 obj->position.target.x = pose->biased_x - 0x1A;
                 py = pose->biased_y;
                 obj->field_2C.slide.frames = 0xB4;
                 obj->update_state = 1;
-                obj->update = (DisplayObjectCallback)fnv;
+                obj->update = (DisplayObjectCallback)(u32)fnv;
                 obj->position.target.y = py - 0x1E;
                 objs[pose->work_slot] = obj;
                 rec->object = 0;

@@ -1,7 +1,21 @@
 #!/usr/bin/env python3
 """Run deterministic native-game screenshots, the mod export check, the check
 that earlier releases' mods still work (check_mod_abi.py --run) and the
-portable PC CTests."""
+portable PC CTests.
+
+    python tools/pc/smoke.py                          # the Linux game (needs a disc)
+    python tools/pc/smoke.py --windows                 # the 32-bit Windows game, under Wine off Windows
+    python tools/pc/smoke.py --windows-x64             # the 64-bit Windows game, the same way
+    python tools/pc/smoke.py --executable tmp/pc/win64/memories-pc.exe
+
+Either Windows game runs only where it is built (tmp/pc/win32 or
+tmp/pc/win64, with its mods and its SDL3.dll), under Wine off Windows. Each
+run needs a disc, and the game's mods: its smoke cases, the export table, the
+mods of earlier releases (check_mod_abi.py --run) and the mod loader and
+lifecycle tests for its target. The disc-less half, the mod loader and
+lifecycle tests alone, is what CI runs: test_object_loader.py --target
+windows-x64 and test_mods_lifecycle.py --target windows-x64 in the PC
+workflow (pc-build.yml) and the release workflow's 64-bit Windows job."""
 
 from __future__ import annotations
 
@@ -19,6 +33,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EXECUTABLE = ROOT / "tmp/pc/game32/memories-pc"
 WINDOWS_EXECUTABLE = ROOT / "tmp/pc/win32/memories-pc.exe"  # build_game32.py --target windows
+X64_EXECUTABLE = ROOT / "tmp/pc/win64/memories-pc.exe"      # build_game32.py --target windows-x64
 WINE_PREFIX = ROOT / "tmp/pc/wine-prefix"
 DEFAULT_BUILD = ROOT / "tmp/pc/cmake-test"
 FIXTURES = ROOT / "tests/pc/smoke"
@@ -69,7 +84,9 @@ def smoke_environment(case: dict[str, object], image: Path, settings: Path, user
 def launcher(executable: Path) -> tuple[list[str], dict[str, str]]:
     """The command that runs the executable, and what Wine needs when a
     Windows build is tested on another host: a prefix of its own, without the
-    Mono and Gecko installers, and quiet."""
+    Mono and Gecko installers, and quiet. One prefix serves both widths (a
+    wine64 prefix, which runs a 32-bit program too on a WoW64 Wine): wine of a
+    32-bit prefix refuses a 64-bit program."""
     if executable.suffix != ".exe" or sys.platform == "win32":
         return [str(executable)], {}
     return ["wine", str(executable)], {
@@ -232,16 +249,21 @@ def main() -> int:
     parser.add_argument("--windows", action="store_true",
                         help=f"test {WINDOWS_EXECUTABLE.relative_to(ROOT)} (under Wine off Windows) and the "
                              "Windows mod loader instead of the CTests")
+    parser.add_argument("--windows-x64", action="store_true",
+                        help=f"the same for {X64_EXECUTABLE.relative_to(ROOT)}, the 64-bit Windows game (its mod "
+                             "loader is tested with the x86_64-windows objects); needs the disc, as --windows does")
     parser.add_argument("--build", type=Path, default=DEFAULT_BUILD, help="CTest build directory")
     arguments = parser.parse_args()
-    if arguments.windows:
-        exports_ok = check_mod_exports(WINDOWS_EXECUTABLE)
-        loader_ok = subprocess.run([sys.executable, str(ROOT / "tools/pc/test_object_loader.py"), "--target", "windows"],
+    if arguments.windows or arguments.windows_x64:
+        executable = X64_EXECUTABLE if arguments.windows_x64 else WINDOWS_EXECUTABLE
+        mod_target = "windows-x64" if arguments.windows_x64 else "windows"
+        exports_ok = check_mod_exports(executable)
+        loader_ok = subprocess.run([sys.executable, str(ROOT / "tools/pc/test_object_loader.py"), "--target", mod_target],
                                    cwd=ROOT, check=False).returncode == 0
-        lifecycle_ok = subprocess.run([sys.executable, str(ROOT / "tools/pc/test_mods_lifecycle.py"), "--target", "windows"],
+        lifecycle_ok = subprocess.run([sys.executable, str(ROOT / "tools/pc/test_mods_lifecycle.py"), "--target", mod_target],
                                       cwd=ROOT, check=False).returncode == 0
-        compat_ok = check_mod_compat(WINDOWS_EXECUTABLE)
-        return 0 if (run_smoke(WINDOWS_EXECUTABLE, arguments.record) and exports_ok and loader_ok and lifecycle_ok
+        compat_ok = check_mod_compat(executable)
+        return 0 if (run_smoke(executable, arguments.record) and exports_ok and loader_ok and lifecycle_ok
                      and compat_ok) else 1
     exports_ok = check_mod_exports(arguments.executable.resolve())
     compat_ok = check_mod_compat(arguments.executable.resolve())
