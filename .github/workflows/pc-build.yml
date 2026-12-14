@@ -66,7 +66,10 @@ jobs:
             curl --fail --location --retry 3 --silent --show-error --output llvm-mingw.zip \
               "https://github.com/mstorsjo/llvm-mingw/releases/download/20260922/$LLVM_MINGW.zip"
             echo "$LLVM_MINGW_SHA256  llvm-mingw.zip" | sha256sum --check --strict
-            mkdir -p tmp/pc && unzip -q llvm-mingw.zip -d tmp/pc && mv "tmp/pc/$LLVM_MINGW" tmp/pc/llvm-mingw
+            # Python's unzip: the runner's Git Bash has none of its own.
+            mkdir -p tmp/pc
+            python -m zipfile -e llvm-mingw.zip tmp/pc
+            mv "tmp/pc/$LLVM_MINGW" tmp/pc/llvm-mingw
           fi
           cygpath -w "$PWD/tmp/pc/llvm-mingw/bin" >> "$GITHUB_PATH"
           python -m pip install --quiet ninja

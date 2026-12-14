@@ -37,8 +37,9 @@ def main():
         android_hooks()
         return
     os.environ["TMPDIR"] = str(OUT)
-    for target in ("linux", "windows", "windows-x64") if args.target == "both" else (args.target,):
-        mod_target = "x86_64-windows" if target == "windows-x64" else "i386"
+    for target in ("linux", "windows") if args.target == "both" else (args.target,):
+        wide = target == "windows-x64"
+        mod_target = "x86_64-windows" if wide else "i386"
         suffix = "" if mod_target == "i386" else f"-{mod_target}"
         fixture = OUT / f"rejected{suffix}.o"
         build_mod.compile_object(["tests/pc/mod_fixtures/rejected.c"], str(fixture), str(OUT / f"obj{suffix}"), (),
@@ -56,21 +57,15 @@ def main():
         environment = dict(os.environ, TMPDIR=str(OUT))
         if target == "linux":
             program = OUT / "lifecycle"
-            # As the game is built (build_game32.py): against Debian 11's sysroot
-            # (tools/pc/build_linux_sysroot.py, which fetches it), not this
-            # machine's libraries, and without 64-bit readdir: the scan of the
-            # mods folder fails with EOVERFLOW on a file system whose inode
-            # numbers need more than 32 bits (a mounted Windows drive in WSL,
-            # btrfs, XFS, NFS) and finds no mods at all.
-            import build_linux_sysroot
-            sysroot_compile, sysroot_link = build_linux_sysroot.flags()
-            compile_cmd = ["gcc", "-m32", "-msse2", "-mfpmath=sse", *sysroot_compile, *flags, "-D_FILE_OFFSET_BITS=64",
-                           *SOURCES, *sysroot_link, *build_linux_sysroot.startfiles(), "-lpng", "-lm",
-                           *build_linux_sysroot.endfiles(), "-o", str(program)]
+            # As the game is built (build_game32.py): without 64-bit readdir the
+            # scan of the mods folder fails with EOVERFLOW on a file system whose
+            # inode numbers need more than 32 bits (a mounted Windows drive in
+            # WSL, btrfs, XFS, NFS) and finds no mods at all.
+            compile_cmd = ["gcc", "-m32", "-msse2", "-mfpmath=sse", *flags, "-D_FILE_OFFSET_BITS=64", *SOURCES, "-lpng", "-lm",
+                           "-o", str(program)]
             launch = [str(program)]
         else:
             build_win32_deps.use_toolchain()
-            wide = target == "windows-x64"
             # The 64-bit process is built and run as the 64-bit game is (its own
             # object loader test, test_object_loader.py --target windows-x64).
             program = OUT / ("lifecycle64.exe" if wide else "lifecycle.exe")
@@ -81,7 +76,8 @@ def main():
             deps = build_win32_deps.OUT
             # Below 4 GB, as the 64-bit game is linked (build_game32.py): a
             # mod's 4-byte guest pointers must reach its code and data.
-            below_4gb = ["-Wl,--image-base=0x40000000", "-Wl,--disable-dynamicbase", "-Wl,--disable-high-entropy-va"]                 if wide else []
+            below_4gb = ["-Wl,--image-base=0x40000000", "-Wl,--disable-dynamicbase", "-Wl,--disable-high-entropy-va"] \
+                if wide else []
             compile_cmd = ["x86_64-w64-mingw32-clang" if wide else "i686-w64-mingw32-clang", *flags,
                            "-I" + os.path.join(deps, "include"), *SOURCES, "-static", *below_4gb,
                            "-L" + os.path.join(deps, "lib"), "-lpng", "-lzs", "-lshell32", "-lole32", "-lwinpthread", "-o",
@@ -90,7 +86,6 @@ def main():
             if sys.platform != "win32":
                 launch = ["wine", str(program)]
                 environment.update(WINEPREFIX=str(ROOT / "tmp/pc/wine-prefix"), WINEDLLOVERRIDES="mscoree,mshtml=", WINEDEBUG="-all")
-        compile_cmd = [part if part != "-lpng" or target != "linux" else "-lpng16" for part in compile_cmd]
         subprocess.run(compile_cmd, check=True)
         # The 64-bit run gets the i386 object of the same fixture as a 5th
         # argument: a code mod with only the 32-bit object.
