@@ -6,7 +6,8 @@ and for the mods' overlay drawn again where it changed (mods_overlay_test.c).
 x86_64-windows objects the 64-bit Windows game loads (under Wine off
 Windows): an i386 object is refused by class with the reason the player sees,
 a code mod that has only the 32-bit object is off with its note, and a
-data-only mod works.
+data-only mod works. --target linux-x64 is the same on 64-bit Linux, with
+the x86_64-linux objects (clang builds both).
 
 --target android-arm64 runs only the function hooks test, built with the NDK
 for the arm64 game's layout, on the device adb has (ANDROID_SERIAL picks one):
@@ -30,7 +31,7 @@ SOURCES = ["src/pc/compat/fs.c", "tests/pc/mods_lifecycle_test.c", "src/pc/platf
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=("linux", "windows", "windows-x64", "both", "android-arm64"), default="linux")
+    parser.add_argument("--target", choices=("linux", "linux-x64", "windows", "windows-x64", "both", "android-arm64"), default="linux")
     args = parser.parse_args()
     os.chdir(ROOT)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -39,8 +40,9 @@ def main():
         return
     os.environ["TMPDIR"] = str(OUT)
     for target in ("linux", "windows") if args.target == "both" else (args.target,):
-        wide = target == "windows-x64"
-        mod_target = "x86_64-windows" if wide else "i386"
+        linux = target in ("linux", "linux-x64")
+        mod_target = {"windows-x64": "x86_64-windows", "linux-x64": "x86_64-linux"}.get(target, "i386")
+        wide = mod_target != "i386"
         suffix = "" if mod_target == "i386" else f"-{mod_target}"
         fixture = OUT / f"rejected{suffix}.o"
         build_mod.compile_object(["tests/pc/mod_fixtures/rejected.c"], str(fixture), str(OUT / f"obj{suffix}"), (),
@@ -64,6 +66,12 @@ def main():
             # WSL, btrfs, XFS, NFS) and finds no mods at all.
             compile_cmd = ["gcc", "-m32", "-msse2", "-mfpmath=sse", *flags, "-D_FILE_OFFSET_BITS=64", *SOURCES, "-lpng", "-lm",
                            "-o", str(program)]
+            launch = [str(program)]
+        elif target == "linux-x64":
+            program = OUT / "lifecycle64"
+            # Below 4 GB, as the 64-bit game is linked (build_game32.py).
+            below_4gb = ["-no-pie", "-Wl,-Ttext-segment=0x08000000"]
+            compile_cmd = ["clang", *flags, "-fpie", *SOURCES, *below_4gb, "-lpng", "-lm", "-o", str(program)]
             launch = [str(program)]
         else:
             build_win32_deps.use_toolchain()
@@ -111,17 +119,17 @@ def main():
         hooks_program = str(OUT / program.name.replace("lifecycle", "hooks"))
         hooks_cmd = [compile_cmd[0], *compile_cmd[1:compile_cmd.index(SOURCES[0])], "-O0",
                      "tests/pc/hooks_test.c", "src/pc/mods/hooks.c", "-o", hooks_program]
-        if target != "linux":   # -static, and below 4 GB for the 64-bit one
-            hooks_cmd[-2:-2] = ["-static", *below_4gb]
+        if target != "linux":   # -static on Windows, and below 4 GB for the 64-bit ones
+            hooks_cmd[-2:-2] = [*([] if linux else ["-static"]), *below_4gb]
         subprocess.run(hooks_cmd, check=True)
         subprocess.run([*launch[:-1], hooks_program], env=environment, check=True, timeout=60)
-        if target == "linux":
+        if linux:
             state_program = str(program) + "-state"
             state_command = [*compile_cmd[:compile_cmd.index(SOURCES[0])], "-ffunction-sections", "-fdata-sections",
                              "tests/pc/mods_state_test.c", "-Wl,--gc-sections", "-o", state_program]
             subprocess.run(state_command, check=True)
             subprocess.run([state_program, str(OUT / "state-chunks.bin")], env=environment, check=True, timeout=60)
-            print("mod save-state compatibility: linux passed")
+            print(f"mod save-state compatibility: {target} passed")
 
 def android_hooks():
     sys.path.insert(0, str(ROOT / "tools/pc/android"))

@@ -13,8 +13,9 @@ import model_gate  # noqa: E402
 MACOS_MINIMUM = "11.0"
 
 # Keep host platform, machine architecture, native calling ABI, and guest
-# memory strategy explicit.  In particular, Windows x64 is still the fixed
-# address G32 build; only macOS ARM64 uses translated guest memory.
+# memory strategy explicit.  In particular, Windows x64 and Linux x64 are
+# still the fixed address G32 build; only macOS ARM64 uses translated guest
+# memory.
 TARGETS = {
     "linux": {
         "platform": "linux",
@@ -45,6 +46,20 @@ TARGETS = {
         "driver": "build_game32.py",
         "build": "tmp/pc/win64",
         "executable": "memories-pc.exe",
+    },
+    # The 64-bit Linux game: a development target (notes/pc-build.md, "64-bit
+    # Linux"), not packaged. LP64 on x86-64 with the fixed guest addresses and
+    # G32 pointers, as windows-x64 is on LLP64: its assembly is the x86-64
+    # one, written for both ABIs.
+    "linux-x64": {
+        "platform": "linux",
+        "architecture": "x86_64",
+        "abi": "sysv-lp64",
+        "memory_model": "fixed-32",
+        "guest_assembly": "x86_64",
+        "driver": "build_game32.py",
+        "build": "tmp/pc/linux64",
+        "executable": "memories-pc",
     },
     "android-arm64-v8a": {
         "platform": "android",

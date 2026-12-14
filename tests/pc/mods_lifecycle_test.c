@@ -4,6 +4,7 @@
 #undef main
 #include "pc/mods/events.h"
 #include "pc/mods/model_rows.h"
+#include "pc/mods/object_loader.h"
 static void unexpected_state(int owner, void *data, size_t size, unsigned version, void *context)
 {
     (void)owner;
@@ -100,13 +101,13 @@ int main(int argc, char **argv)
     assert(scratch_dir(root, sizeof(root), "memories-lifecycle"));
     make_dir("mods");
     /* The objects under the names this game loads: <library>.o for the 32-bit
-     * games, <library>.x86_64-windows.o for the 64-bit one (mods.c, the
+     * games, <library>.<target>.o for the 64-bit ones (mods.c, the
      * manifest's "library"), so the mods are the same on both. */
     make_dir("mods/reject");
-    install(argv[1], wide ? "mods/reject/reject.x86_64-windows.o" : "mods/reject/reject.o");
+    install(argv[1], wide ? "mods/reject/reject." OBJECT_LOADER_TARGET ".o" : "mods/reject/reject.o");
     write_text("mods/reject/mod.json", "{\"id\":\"reject\",\"library\":\"reject\",\"enabled\":true}");
     make_dir("mods/zz-no-api");
-    install(argv[2], wide ? "mods/zz-no-api/no-api.x86_64-windows.o" : "mods/zz-no-api/no-api.o");
+    install(argv[2], wide ? "mods/zz-no-api/no-api." OBJECT_LOADER_TARGET ".o" : "mods/zz-no-api/no-api.o");
     write_text("mods/zz-no-api/mod.json", "{\"id\":\"no-api\",\"library\":\"no-api\",\"enabled\":true}");
     /* No library, only data: the same mod on both widths. */
     make_dir("mods/zzz-data-only");
@@ -130,7 +131,7 @@ int main(int argc, char **argv)
             char directory[64], object[128], manifest[160];
             snprintf(directory, sizeof(directory), "mods/zz-%s", ids[i]);
             snprintf(object, sizeof(object), "%s/%s%s.o", directory, "rows",
-                     wide ? ".x86_64-windows" : "");
+                     wide ? "." OBJECT_LOADER_TARGET : "");
             snprintf(manifest, sizeof(manifest),
                      "{\"id\":\"%s\",\"library\":\"rows\",\"enabled\":true,\"restart\":false}", ids[i]);
             make_dir(directory);
@@ -160,7 +161,7 @@ int main(int argc, char **argv)
     if (wide) {
         int only = find("i386-only");
         assert(only >= 0 && !Mods_Active(only) && !Mods_Failed(only));
-        assert(strstr(Mods_Status(only), "needs a 64-bit build of this mod (i386-only.x86_64-windows.o)"));
+        assert(strstr(Mods_Status(only), "needs a 64-bit build of this mod (i386-only." OBJECT_LOADER_TARGET ".o)"));
     }
     model_rows();
     Mods_DrawFrame();
