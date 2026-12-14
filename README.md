@@ -24,7 +24,8 @@ by hand and AI that matches the original byte for byte, then ported to PC.
 ## Play
 
 Download the latest build from [Releases](https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases),
-extract it and run `memories-pc.exe` (Windows) or `./memories-pc` (Linux). On first
+extract it and run `memories-pc.exe` (Windows) or `./memories-pc` (Linux; take the
+`-linux-x64` archive, which needs no 32-bit libraries). On first
 launch, pick your USA disc's `.bin`. The game can tell you when a newer release is out
 (**Help > Check for updates at start** turns it off; see [Updates](notes/updates.md)).
 

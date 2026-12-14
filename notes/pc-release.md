@@ -2,8 +2,8 @@
 
 The release is an unpack-and-run folder. Windows uses a GUI executable
 (no console window): two archives, the 32-bit game (`-windows.zip`) and
-the 64-bit one (`-windows-x64.zip`); Linux uses the SDL executable, built
-against the existing Debian 11 i386 sysroot. Linux remains a 32-bit build.
+the 64-bit one (`-windows-x64.zip`). Linux has two as well, `-linux.tar.gz`
+(32-bit) and `-linux-x64.tar.gz`, each built against Debian 11's libraries.
 macOS ships a native Apple Silicon application bundle inside a ZIP.
 
 The two Windows archives are separate games in separate folders
@@ -18,7 +18,13 @@ cross (README.txt's "Two Windows games", from package.py's `X64_INTRO`).
 The 64-bit archive carries each code mod's x86_64-windows object and an SDK
 whose targets include x86_64-windows; the 32-bit one is unchanged.
 
-The two archives' top folders differ (`yfm-redecomp-<version>` and
+The two Linux archives are the same kind of pair (README.txt's "Two Linux
+games", `LINUX_X64_INTRO`): `x86_64-linux` objects for the code mods, a
+folder that ends in `-x64`, one user folder for both. The 64-bit one needs no
+32-bit libraries on the player's system. `test_package.py` checks that it asks
+for no glibc newer than Debian 11's and for none of the libraries it carries.
+
+The two Windows archives' top folders differ (`yfm-redecomp-<version>` and
 `-x64`), so unpacking one over the other's location does not touch the
 other's folder: each game stays whole in its own. Copying one folder's
 files into the other's (Explorer's merge, or a manual copy) mixes them: of
@@ -167,7 +173,8 @@ llvm-mingw clang by the `sdk-guest-ir` job: `tools/pc/sdk_llvm.json` pins it,
 notes/pc-build.md "The SDK's guest pass"), and the `package` job builds a
 bundled code mod for Android from the packed SDK to prove it
 (`sdk-mod-ir-*` artifacts). The `package` job is a matrix of `linux`,
-`windows` and `windows-x64` (the 64-bit Windows archive): the two Windows
+`windows`, `windows-x64` (the 64-bit Windows archive) and `linux-x64` (the
+64-bit Linux one): the two Windows
 entries run on `windows-2022`, each with its own dependency cache, and the
 64-bit one takes the Windows guest pass and builds `tmp/pc/win64-deps`.
 VirusTotal runs in both Windows entries, on each archive's own
@@ -538,7 +545,7 @@ cmake -S . -B tmp/pc/cmake-test -DCMAKE_BUILD_TYPE=Release
 cmake --build tmp/pc/cmake-test --parallel
 
 # Build, smoke-test with your own disc, then package all three archives
-# (32-bit Windows, 64-bit Windows, Linux; the 64-bit one is skipped with a
+# (both Windows ones, both Linux ones; a 64-bit one is skipped with a
 # message where x86_64-w64-mingw32-clang 21 or later is missing, and then its
 # export list must come from a build of the same tree, --exports-from). Every
 # SDK carries the arm64 game's export list too: build it at this commit first.

@@ -1228,6 +1228,24 @@ def check_x64_compiler(build):
     with open(stamp, "w") as handle:
         handle.write(version + "\n")
 
+
+def linux_clang():
+    """linux-x64's compiler: the clang on PATH when it is 21 or later, with
+    LLVM's object tools beside it; else the pinned LLVM (llvm_guest.py),
+    fetched the first time (2 GB) and put first on PATH."""
+    found = shutil.which(CC) and all(shutil.which(tool) for tool in (OBJCOPY, NM, READELF, OBJDUMP))
+    version = re.search(r"clang version (\d+)", run([CC, "--version"])) if found else None
+    if version and int(version.group(1)) >= 21:
+        return
+    import llvm_guest
+    folder = llvm_guest.linux_llvm(json.loads(llvm_guest.LINUX_CONFIG.read_text())["version"])
+    os.environ["PATH"] = str(folder / "bin") + os.pathsep + os.environ["PATH"]
+    linker = subprocess.run(["ld.lld", "--version"], capture_output=True, text=True)   # the code mods'
+    if linker.returncode:
+        sys.exit(f"the fetched LLVM's linker does not run here: {linker.stderr.strip()}\n"
+                 "Install clang 21 or later, lld and llvm from your distribution instead")
+
+
 def link_linux(options, output, fixed, objects):
     """The Linux executable against its Debian 11 sysroot: the 32-bit one
     with gcc, linux-x64 with clang.
@@ -1308,10 +1326,9 @@ def main():
             os.chdir(ROOT)
             check_x64_compiler(options.build)
     elif LINUX:
-        if not shutil.which(CC):
-            sys.exit(f"{CC} is not on PATH" + (" (clang 21 or later is the linux-x64 compiler)" if LINUX_X64 else ""))
         os.chdir(ROOT)
         if LINUX_X64:
+            linux_clang()
             check_x64_compiler(options.build)
         # The Debian libraries and SDL3, fetched and built the first time.
         build_linux_sysroot.prepare(LINUX_ARCH)

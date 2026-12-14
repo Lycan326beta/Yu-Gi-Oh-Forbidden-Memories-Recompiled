@@ -2784,6 +2784,7 @@ by `build_mod.py`:
 |---|---|---|
 | `i386` | `<library>.o` | the 32-bit Linux and Windows games |
 | `x86_64-windows` | `<library>.x86_64-windows.o` | the 64-bit Windows game (`-windows-x64.zip`) |
+| `x86_64-linux` | `<library>.x86_64-linux.o` | the 64-bit Linux game (`-linux-x64.tar.gz`) |
 | `aarch64-translated` | `<library>.aarch64-translated.o` | the Android app (the translated arm64 game; see [Android code mods](#android-code-mods-aarch64-translated)) |
 | `aarch64` | `<library>.aarch64.o` | the fixed-memory arm64 Android game (v0.3.0 and before; now only `build_game32.py --android-memory fixed`); built only with `--target aarch64` |
 | `macos` | `<library>.dylib` | the macOS ARM64 game; built only with `--target macos` (see [Native macOS ARM64 code mods](#native-macos-arm64-code-mods)) |
@@ -2793,9 +2794,9 @@ the same calling convention, so the machine code is the same, and the game
 reads the file with its own loader
 ([`src/pc/mods/object_loader.c`](../src/pc/mods/object_loader.c)) rather than
 the system's, so the container is the same too. The 64-bit Windows game
-reads its x86-64 object with the same loader (ELF64, the Windows x64
-calling convention); one that has only the 32-bit object stays off there
-with "needs a 64-bit build of this mod" in the Mods window; the Android app
+and the 64-bit Linux game each read an x86-64 object of their own with the
+same loader (ELF64; the calling conventions differ); one that has only the
+32-bit object stays off there with "needs a 64-bit build of this mod" in the Mods window; the Android app
 reads its `aarch64-translated` object the same way, and one without it
 stays off with "needs an Android build of this mod" (or, when the mod has
 only the old `.aarch64.o` of the fixed-memory game, "was built for the
@@ -2993,7 +2994,7 @@ Unpack the release and open its `sdk` folder. Drag your mod's
 folder (the one with `mod.json` and the `.c` files) onto `build-mod.bat`.
 Or double-click `build-mod.bat`, drag the folder into the window when it
 asks, and press Enter. When it ends, its last lines say which objects
-(`<library>.o`, `<library>.x86_64-windows.o`,
+(`<library>.o`, `<library>.x86_64-windows.o`, `<library>.x86_64-linux.o`,
 `<library>.aarch64-translated.o`) were built, next to your mod's files and
 ready to play or to send, and which were not, and why. The window waits for a
 key when it was opened by a double-click. A release downloaded with a browser
@@ -3053,7 +3054,7 @@ asking whoever runs the network.
 | `MEMORIES_SDK_NOPAUSE` | `1`: do not wait for a key at the end (a script that starts the `.bat`, or a terminal that runs it through `cmd /c`, would wait too) |
 
 A clang from your Linux distribution (`sudo apt install clang lld llvm`)
-builds the `i386` and `x86_64-windows` objects but not the Android one:
+builds the `i386` and `x86_64` objects but not the Android one:
 the SDK's guest pass is built against LLVM 23 and the clang that writes the
 IR must be of the same LLVM major ([Android code
 mods](#android-code-mods-aarch64-translated)). The script's own download is
@@ -3082,7 +3083,7 @@ goes to VirusTotal with the shipped programs
 ### Building one
 
 ```sh
-python3 tools/pc/build_mod.py my-mod            # my-mod/<library>.o, .x86_64-windows.o, .aarch64-translated.o
+python3 tools/pc/build_mod.py my-mod            # my-mod/<library>.o, .x86_64-windows.o, .x86_64-linux.o, .aarch64-translated.o
 python3 tools/pc/build_mod.py my-mod --target i386   # one target only
 python3 tools/pc/build_mod.py my-mod --target aarch64-translated   # the Android app's only
 ```
@@ -3102,11 +3103,11 @@ What it needs:
 
 | Targets | Tools |
 |---|---|
-| `i386`, `x86_64-windows` | clang, with `ld.lld` beside it or on PATH, and `llvm-objcopy` (beside clang, beside the file a `clang` link points to, or on PATH) |
+| `i386`, `x86_64-windows`, `x86_64-linux` | clang, with `ld.lld` beside it or on PATH, and `llvm-objcopy` (beside clang, beside the file a `clang` link points to, or on PATH) |
 | `aarch64-translated` | the same, with a clang **of the same LLVM as the guest pass**, `memories-guest-ir`, which a release's SDK carries (built for llvm-mingw's clang 23: [Android code mods](#android-code-mods-aarch64-translated)); left out with what is missing when not named |
 | `i386` only | the above, or on Linux gcc with 32-bit support |
 
-The simplest way to have the i386 and x86_64-windows objects is the
+The simplest way to have the i386 and x86_64 objects is the
 toolchain the game itself is built with, [llvm-mingw 20260922](https://github.com/mstorsjo/llvm-mingw/releases/tag/20260922):
 on Windows `llvm-mingw-20260922-ucrt-x86_64.zip` (its clang builds the Linux
 object format too; it is clang 23, which the guest pass in the SDK is built
@@ -3178,7 +3179,7 @@ covered by a test (`tools/pc/test_object_loader.py`):
 That table is the `i386` target's. The 64-bit ones need clang (llvm-mingw's
 on Windows builds all three) and keep the game's guest structures as they
 are: their stored pointers stay 4 bytes (`G32`, `src/port_ptr.h`, with
-`-fms-extensions`). So, for `x86_64-windows` and `aarch64`:
+`-fms-extensions`). So, for `x86_64-windows`, `x86_64-linux` and `aarch64`:
 
 * `src/pc/mods/prelude64.h` is included first. It also declares the guest
   tables mods reach most (`D_800E9D90` to `D_800E9D9C`, the frame's ordering
@@ -3195,7 +3196,8 @@ are: their stored pointers stay 4 bytes (`G32`, `src/port_ptr.h`, with
 * The Psy-Q `long` is 32 bits: spell it `PSXLONG` where the game's headers
   do (`RotTransPers`' results, say), as `long` is 64 bits on arm64.
 * `x86_64-windows` is the Windows x64 calling convention in an ELF64 object
-  (`--target=x86_64-w64-windows-gnu-elf -mno-ms-bitfields`); `aarch64` is
+  (`--target=x86_64-w64-windows-gnu-elf -mno-ms-bitfields`); `x86_64-linux`
+  the System V one, in RIP-relative code (`-fpie`); `aarch64` is
   the Android game's (`aarch64-linux-android24`, `-mharden-sls=blr`,
   `-ffp-contract=off`), each unit through `tools/pc/ptr32_stores.py` as the
   game's are. Each object carries a `.memories.abi` section naming its

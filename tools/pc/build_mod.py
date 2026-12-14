@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Build a code mod: every .c in its directory, merged into one object per
-target (--target, default the first three):
+target (--target, default the first four):
 
   i386                <library>.o, the 32-bit games' (Linux and Windows)
   x86_64-windows      <library>.x86_64-windows.o, the 64-bit Windows game's
+  x86_64-linux        <library>.x86_64-linux.o, the 64-bit Linux game's
   aarch64-translated  <library>.aarch64-translated.o, the Android app's
                       (the translated game: its section below)
   aarch64             <library>.aarch64.o, the fixed-memory Android game's
                       (build_game32.py --android-memory fixed; not shipped,
                       built only when named)
 
-("library": "x" in mod.json; "x.o" names the same three. A "libraries"
+("library": "x" in mod.json; "x.o" names the same four. A "libraries"
 object, {"x86_64-windows": "file.o", ...}, names a target's file outright,
 as the game reads it: read_manifest in src/pc/mods/mods.c.)
 
@@ -42,12 +43,13 @@ else gcc -m32. MEMORIES_MOD_CC names another. The game's headers come from
 src/ (in this repository) or from the sdk/include the game ships beside it,
 where this script is sdk/tools/build_mod.py.
 
-The 64-bit targets need clang (the same one builds all three) and differ:
+The 64-bit targets need clang (the same one builds them all) and differ:
 
   x86_64-windows  the Windows x64 calling convention in an ELF64 object
                   (--target=x86_64-w64-windows-gnu-elf: one loader reads
                   every target's objects); -mno-ms-bitfields, the game's
                   layouts
+  x86_64-linux    the System V calling convention, RIP-relative code
   aarch64         AAPCS64 as the Android game (aarch64-linux-android24 and
                   its flags), through tools/pc/ptr32_stores.py as every game
                   unit is (LLVM's AArch64 back end mis-sizes stores through a
@@ -98,11 +100,10 @@ CACHE = os.path.join(ROOT, "tmp", "pc", "mod-build")
 TRANSLATED = "aarch64-translated"
 TARGETS = ("i386", "x86_64-windows", "x86_64-linux", "aarch64", TRANSLATED)
 # What is built when no --target names one: the 32-bit games', the 64-bit
-# Windows game's and the Android app's. aarch64, the fixed-memory Android
-# game's (build_game32.py --android-memory fixed, not shipped), and
-# x86_64-linux, the 64-bit Linux game's (not shipped yet),
-# only when named.
-DEFAULT_TARGETS = ("i386", "x86_64-windows", TRANSLATED)
+# Windows and Linux games' and the Android app's. aarch64, the fixed-memory
+# Android game's (build_game32.py --android-memory fixed, not shipped), only
+# when named.
+DEFAULT_TARGETS = ("i386", "x86_64-windows", "x86_64-linux", TRANSLATED)
 # The game builds a target's names are checked against (--game overrides);
 # beside a game, the lists its SDK was shipped with.
 TARGET_BUILDS = {"i386": ["tmp/pc/game32", "tmp/pc/win32"], "x86_64-windows": ["tmp/pc/win64"],
@@ -1380,8 +1381,8 @@ def main():
     parser.add_argument("directory", help="the mod's directory (its mod.json and .c files)")
     parser.add_argument("--out", help="where the objects go (default: the mod's directory)")
     parser.add_argument("--target", action="append", choices=TARGETS + ("macos",),
-                        help="a target to build for (repeatable; default: i386, x86_64-windows and "
-                             "aarch64-translated, the Android app's, or i386 alone when the compiler is gcc). "
+                        help="a target to build for (repeatable; default: i386, x86_64-windows, "
+                             "x86_64-linux and aarch64-translated, the Android app's, or i386 alone when the compiler is gcc). "
                              "aarch64 (the fixed-memory Android game, not shipped) and macos (the translated "
                              "macOS ARM64 dylib, build_mod_arm64.py) are built only when named")
     parser.add_argument("--ir-out", metavar="DIR",
