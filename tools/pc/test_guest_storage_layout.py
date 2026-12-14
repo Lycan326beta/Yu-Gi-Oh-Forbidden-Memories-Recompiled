@@ -107,6 +107,7 @@ def check_target_source_contract():
         "linux",
         "windows",
         "windows-x64",
+        "linux-x64",
         "macos",
         "android-arm64-v8a",
         "android-arm64-translated",
@@ -116,6 +117,7 @@ def check_target_source_contract():
         "linux",
         "windows",
         "windows-x64",
+        "linux-x64",
         "android-arm64-v8a",
         "android-x86",
     )
@@ -141,6 +143,14 @@ def check_target_source_contract():
         BUILD_TARGETS["android-arm64-v8a"]["architecture"]
         == BUILD_TARGETS["macos"]["architecture"]
     )
+
+    # Linux x64: x86-64 with the fixed guest addresses, as windows-x64: the
+    # same assembly, and no Windows-only loader.
+    linux_x64 = set(native_sources(BUILD_TARGETS["linux-x64"], None))
+    assert "src/pc/guest/state_x86_64.S" in linux_x64
+    assert "src/pc/guest/setjmp_x86_64.S" in linux_x64
+    assert BUILD_TARGETS["linux-x64"]["architecture"] == BUILD_TARGETS["windows-x64"]["architecture"]
+    assert BUILD_TARGETS["linux-x64"]["abi"] == "sysv-lp64"
 
     translated = set(native_sources(BUILD_TARGETS["macos"], None))
     assert "src/pc/memory.c" in translated

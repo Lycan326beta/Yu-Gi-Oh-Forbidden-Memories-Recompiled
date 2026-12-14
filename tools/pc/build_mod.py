@@ -96,15 +96,17 @@ LLVM_MINGW = os.path.join(ROOT, "tmp/pc/llvm-mingw/bin")
 CACHE = os.path.join(ROOT, "tmp", "pc", "mod-build")
 # aarch64-translated: the Android app's game, the translated one (below).
 TRANSLATED = "aarch64-translated"
-TARGETS = ("i386", "x86_64-windows", "aarch64", TRANSLATED)
+TARGETS = ("i386", "x86_64-windows", "x86_64-linux", "aarch64", TRANSLATED)
 # What is built when no --target names one: the 32-bit games', the 64-bit
 # Windows game's and the Android app's. aarch64, the fixed-memory Android
-# game's (build_game32.py --android-memory fixed, not shipped), only when
-# named.
+# game's (build_game32.py --android-memory fixed, not shipped), and
+# x86_64-linux, the 64-bit Linux game's (a development target, not shipped),
+# only when named.
 DEFAULT_TARGETS = ("i386", "x86_64-windows", TRANSLATED)
 # The game builds a target's names are checked against (--game overrides);
 # beside a game, the lists its SDK was shipped with.
 TARGET_BUILDS = {"i386": ["tmp/pc/game32", "tmp/pc/win32"], "x86_64-windows": ["tmp/pc/win64"],
+                 "x86_64-linux": ["tmp/pc/linux64"],
                  "aarch64": ["tmp/pc/android-arm64-v8a"], TRANSLATED: ["tmp/pc/android-arm64-v8a"]}
 GAME_BUILDS = [SDK] if SHIPPED else [os.path.join(ROOT, path) for path in TARGET_BUILDS["i386"]]
 
@@ -133,6 +135,13 @@ TARGET_FLAGS = {
     # The 64-bit Windows game's calling convention, layouts and indirect-branch
     # thunk (__x86_indirect_thunk_r11), in an ELF64 object.
     "x86_64-windows": ["--target=x86_64-w64-windows-gnu-elf", "-mretpoline-external-thunk", "-mno-ms-bitfields"],
+    # The 64-bit Linux game's (linux-x64): the System V calling convention in
+    # an ELF64 object for the host itself, with clang's x86-64 retpoline thunk
+    # (__x86_indirect_thunk_r11, which the game defines as on Windows).
+    # -fpie for RIP-relative addresses: without it clang reaches the game's
+    # data through signed 32-bit ones, which the PlayStation's do not fit.
+    "x86_64-linux": ["--target=x86_64-pc-linux-gnu", "-mretpoline-external-thunk", "-fpie",
+                     "-fdirect-access-external-data"],
     # The arm64 Android game's (build_android_deps.READY["arm64-v8a"] and
     # build_game32.py's arm64 flags): clang's SLS thunks as the indirect-branch
     # thunks, no fused multiply-add, MIPS's signed char.
@@ -177,7 +186,7 @@ LLVM_MINGW_DOWNLOADS = {
     "linux": "https://github.com/mstorsjo/llvm-mingw/releases/download/20260922/"
              "llvm-mingw-20260922-ucrt-ubuntu-22.04-x86_64.tar.xz",
 }
-WIDE_TARGETS = ("x86_64-windows", "aarch64", TRANSLATED)
+WIDE_TARGETS = ("x86_64-windows", "x86_64-linux", "aarch64", TRANSLATED)
 
 
 def tool(name):
@@ -279,7 +288,8 @@ def toolchain_help(missing, built=None, wanted=WIDE_TARGETS, compiler=True, outc
     not_found = "Not found: " + ", ".join(missing)
     if named and "clang" in missing:
         not_found += f" (MEMORIES_MOD_CC names {named}, which is {'not clang' if resolve(named) else 'not there'})"
-    games = {"x86_64-windows": "the 64-bit Windows game", "aarch64": "Android", TRANSLATED: "Android"}
+    games = {"x86_64-windows": "the 64-bit Windows game", "x86_64-linux": "the 64-bit Linux game",
+             "aarch64": "Android", TRANSLATED: "Android"}
     named_objects = ", ".join(f"{target}: {games[target]}" for target in wanted)
     if not compiler:
         lines = ["build_mod: nothing was built: no compiler found.",
@@ -420,7 +430,8 @@ def libc_names(target="i386"):
     for line in table.splitlines():
         stripped = line.strip()
         if stripped.startswith(("#if", "#elif")):
-            block = ("i386" if "__i386__" in stripped else "x86_64-windows" if "__x86_64__" in stripped
+            block = ("i386" if "__i386__" in stripped else "x86_64-windows"
+                     if "__x86_64__" in stripped and "_WIN32" in stripped else "x86_64-linux" if "__x86_64__" in stripped
                      else "aarch64" if "__aarch64__" in stripped else "?")
             continue
         if stripped.startswith("#endif"):
